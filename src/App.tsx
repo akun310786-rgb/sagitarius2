@@ -784,7 +784,9 @@ export default function App() {
   const handleLoginWithIdentifier = async (identifier: string, password: string) => {
     const trimmed = identifier.trim();
     let authEmail = '';
-    const apiBase = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    const apiBase = (
+      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ALIAS_API_BASE_URL || ''
+    ).replace(/\/$/, '');
 
     const resolveAlias = async (alias: string): Promise<string> => {
       const response = await fetch(`${apiBase}/api/login-alias`, {
