@@ -83,20 +83,6 @@
     ],
     "rewrites": [
       {
-        "source": "/api/login-alias",
-        "run": {
-          "serviceId": "sagitarius-parcel-api",
-          "region": "asia-southeast2"
-        }
-      },
-      {
-        "source": "/api/health",
-        "run": {
-          "serviceId": "sagitarius-parcel-api",
-          "region": "asia-southeast2"
-        }
-      },
-      {
         "source": "**",
         "destination": "/index.html"
       }
