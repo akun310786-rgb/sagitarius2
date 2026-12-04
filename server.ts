@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 dotenv.config();
@@ -43,6 +44,7 @@ const firebaseAdminApp = configuredProjectId
     ? getApp()
     : initializeApp({ projectId: configuredProjectId })
   : null;
+const adminDb = firebaseAdminApp ? getFirestore(firebaseAdminApp) : null;
 
 export interface VerifiedAuthUser {
   uid: string;
@@ -73,9 +75,13 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
     recent.push(now);
     rateLimitBuckets.set(clientKey, recent);
     if (rateLimitBuckets.size > 5000) {
-      // Prevent unbounded growth
-      const oldestKey = rateLimitBuckets.keys().next().value;
-      if (oldestKey) rateLimitBuckets.delete(oldestKey);
+      // Prevent unbounded growth by removing expired buckets first.
+      for (const [key, timestamps] of rateLimitBuckets) {
+        if (timestamps.length === 0 || now - timestamps[timestamps.length - 1] >= windowMs) {
+          rateLimitBuckets.delete(key);
+        }
+        if (rateLimitBuckets.size <= 4500) break;
+      }
     }
     return next();
   };
@@ -188,6 +194,7 @@ async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '256kb' }));
 
   const allowedOrigins = new Set([
@@ -209,6 +216,11 @@ async function startServer() {
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -223,6 +235,30 @@ async function startServer() {
       authConfigured: Boolean(firebaseAdminApp),
     });
   });
+
+  // Alias lookup is intentionally server-side: login_aliases contains the
+  // internal Firebase email and must never be readable from the browser.
+  app.post(
+    '/api/login-alias',
+    createRateLimiter(10, 60_000),
+    async (req: Request, res: Response) => {
+      const alias = typeof req.body?.alias === 'string' ? req.body.alias.trim().toLowerCase() : '';
+      if (
+        !adminDb ||
+        !/^(wa_62[0-9]{6,15}|u_[a-z0-9_]{3,40})$/.test(alias)
+      ) {
+        return res.status(404).json({ error: 'Data login tidak ditemukan.' });
+      }
+      try {
+        const snap = await adminDb.collection('login_aliases').doc(alias).get();
+        const authEmail = snap.exists ? String(snap.data()?.auth_email || '') : '';
+        if (!authEmail) return res.status(404).json({ error: 'Data login tidak ditemukan.' });
+        return res.json({ authEmail });
+      } catch {
+        return res.status(503).json({ error: 'Layanan login sedang tidak tersedia.' });
+      }
+    }
+  );
 
   // Verified caller identity endpoint (verifies Firebase ID token cryptographically; never trusts body claims)
   app.get(
@@ -345,9 +381,11 @@ async function startServer() {
           });
         };
 
+        const configuredModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+        const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.0-flash';
         const modelCandidates: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-          { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-          { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+          { model: configuredModel, thinkingLevel: ThinkingLevel.LOW },
+          { model: fallbackModel, thinkingLevel: ThinkingLevel.MINIMAL },
         ];
 
         let lastErr: unknown = null;

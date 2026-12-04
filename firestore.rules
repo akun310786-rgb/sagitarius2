@@ -176,7 +176,10 @@ service cloud.firestore {
         (!('jenis_transaksi' in data) || (data.jenis_transaksi in ['setoran', 'penarikan'])) &&
         data.nominal is number && data.nominal >= 1000 &&
         data.metode in ['tunai_agen', 'transfer', 'pencairan_tunai', 'transfer_keluar'] &&
-        (!('bukti_foto_url' in data) || (data.bukti_foto_url is string && data.bukti_foto_url.size() <= 250000)) &&
+        (!('bukti_foto_url' in data) ||
+          (data.bukti_foto_url is string &&
+           data.bukti_foto_url.size() <= 250000 &&
+           (data.bukti_foto_url.matches('^https://') || data.bukti_foto_url.matches('^data:image/')))) &&
         (!('catatan' in data) || (data.catatan is string && data.catatan.size() <= 250)) &&
         data.status_verifikasi in ['pending', 'verified', 'rejected'] &&
         (!('validated_by' in data) || (data.validated_by is string && data.validated_by.size() <= 100)) &&
@@ -329,7 +332,10 @@ service cloud.firestore {
     }
 
     match /login_aliases/{aliasId} {
-      allow get: if isValidId(aliasId) &&
+      // auth_email is an internal identifier. Browser login resolves aliases
+      // through the rate-limited server endpoint instead of exposing this
+      // collection to unauthenticated callers.
+      allow get: if isSignedIn() && isValidId(aliasId) &&
         (aliasId.matches('^wa_62[0-9]{6,15}$') || aliasId.matches('^u_[a-z0-9_]{3,40}$'));
       allow list: if false;
       allow create: if isSignedIn() && isValidId(aliasId) &&

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, X } from 'lucide-react';
 import { COMPANY_INFO, formatWhatsAppUrl, LOGO_SAGITARIUS } from '../data/catalogData';
+import { getCurrentIdToken } from '../firebase';
 
 interface ChatMessage {
   role: 'user' | 'model';
@@ -74,9 +75,13 @@ export const GeminiCSChat: React.FC<GeminiCSChatProps> = ({
 
     try {
       const apiBase = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const idToken = memberContext ? await getCurrentIdToken() : null;
       const res = await fetch(`${apiBase}/api/cs-chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           messages: nextMessages,
           ...(memberContext ? { memberContext } : {}),

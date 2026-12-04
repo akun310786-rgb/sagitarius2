@@ -784,6 +784,20 @@ export default function App() {
   const handleLoginWithIdentifier = async (identifier: string, password: string) => {
     const trimmed = identifier.trim();
     let authEmail = '';
+    const apiBase = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || '').replace(/\/$/, '');
+
+    const resolveAlias = async (alias: string): Promise<string> => {
+      const response = await fetch(`${apiBase}/api/login-alias`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { authEmail?: string; error?: string };
+      if (!response.ok || !data.authEmail) {
+        throw new Error(data.error || 'Data login tidak ditemukan.');
+      }
+      return data.authEmail;
+    };
 
     if (trimmed.includes('@')) {
       authEmail = trimmed.toLowerCase();
@@ -792,25 +806,13 @@ export default function App() {
       if (normWa.length < 9) {
         throw new Error('Format nomor WhatsApp tidak valid.');
       }
-      const aliasSnap = await getDoc(doc(db, 'login_aliases', `wa_${normWa}`));
-      if (!aliasSnap.exists()) {
-        throw new Error(
-          'Nomor WhatsApp belum terdaftar di akun login. Silakan daftar baru terlebih dahulu atau masuk dengan Google.'
-        );
-      }
-      authEmail = String(aliasSnap.data().auth_email || '');
+      authEmail = await resolveAlias(`wa_${normWa}`);
     } else {
       const cleanUser = trimmed.toLowerCase().replace(/[^a-z0-9_]/g, '');
       if (cleanUser.length < 3) {
         throw new Error('Masukkan Username, Nomor WhatsApp, atau alamat Gmail yang valid.');
       }
-      const aliasSnap = await getDoc(doc(db, 'login_aliases', `u_${cleanUser}`));
-      if (!aliasSnap.exists()) {
-        throw new Error(
-          'Username belum terdaftar. Periksa kembali penulisan atau silakan daftar member baru.'
-        );
-      }
-      authEmail = String(aliasSnap.data().auth_email || '');
+      authEmail = await resolveAlias(`u_${cleanUser}`);
     }
 
     if (!authEmail) {

@@ -193,12 +193,17 @@ function isSafeImageSource(value: string): boolean {
   return (
     v.startsWith('data:image/') ||
     v.startsWith('https://') ||
-    v.startsWith('http://') ||
     v.startsWith('/assets/')
   );
 }
 
 async function compressQrisImageToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('QRIS harus berupa file gambar.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Ukuran QRIS maksimal 5 MB.');
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
