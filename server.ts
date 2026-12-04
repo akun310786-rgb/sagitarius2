@@ -44,7 +44,9 @@ const firebaseAdminApp = configuredProjectId
     ? getApp()
     : initializeApp({ projectId: configuredProjectId })
   : null;
-const adminDb = firebaseAdminApp ? getFirestore(firebaseAdminApp) : null;
+const adminDb = firebaseAdminApp
+  ? getFirestore(firebaseAdminApp, firebaseAppletConfig.firestoreDatabaseId || '(default)')
+  : null;
 
 export interface VerifiedAuthUser {
   uid: string;
