@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -836,21 +837,15 @@ export default function App() {
     const waAliasRef = doc(db, 'login_aliases', `wa_${normWa}`);
     const userAliasRef = doc(db, 'login_aliases', `u_${cleanUsername}`);
 
-    const [waSnap, userSnap] = await Promise.all([getDoc(waAliasRef), getDoc(userAliasRef)]);
-    if (waSnap.exists()) {
-      throw new Error('Nomor WhatsApp sudah terdaftar. Silakan masuk di tab Masuk Akun.');
-    }
-    if (userSnap.exists()) {
-      throw new Error('Username sudah dipakai member lain. Pilih username lain.');
-    }
-
     const authEmail = input.email
       ? input.email.trim().toLowerCase()
       : `wa.${normWa}@member.sagitariusparcel.com`;
 
     isRegisteringRef.current = true;
+    let createdUser: User | null = null;
     try {
       const cred = await createUserWithEmailAndPassword(auth, authEmail, input.password);
+      createdUser = cred.user;
       await updateProfile(cred.user, { displayName: input.nama });
 
       const newProfile: UserProfile = {
@@ -884,6 +879,20 @@ export default function App() {
       await batch.commit();
       setUserProfile(newProfile);
     } catch (err) {
+      if (createdUser) {
+        try {
+          await deleteUser(createdUser);
+        } catch {
+          await signOut(auth).catch(() => undefined);
+        }
+      }
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+        throw new Error('Username atau nomor WhatsApp sudah digunakan. Silakan pilih yang lain.');
+      }
       throw new Error(mapFirebaseAuthError(err));
     } finally {
       isRegisteringRef.current = false;
@@ -974,21 +983,15 @@ export default function App() {
     const waAliasRef = doc(db, 'login_aliases', `wa_${normWa}`);
     const userAliasRef = doc(db, 'login_aliases', `u_${cleanUsername}`);
 
-    const [waSnap, userSnap] = await Promise.all([getDoc(waAliasRef), getDoc(userAliasRef)]);
-    if (waSnap.exists()) {
-      throw new Error('Nomor WhatsApp sudah terdaftar. Silakan masuk di tab Masuk Akun.');
-    }
-    if (userSnap.exists()) {
-      throw new Error('Username sudah dipakai pengguna lain. Pilih username lain.');
-    }
-
     const authEmail = input.email
       ? input.email.trim().toLowerCase()
       : `wa.${normWa}@member.sagitariusparcel.com`;
 
     isRegisteringRef.current = true;
+    let createdUser: User | null = null;
     try {
       const cred = await createUserWithEmailAndPassword(auth, authEmail, input.password);
+      createdUser = cred.user;
       await updateProfile(cred.user, { displayName: input.nama });
 
       const newProfile: UserProfile = {
@@ -1065,6 +1068,20 @@ export default function App() {
       await batch.commit();
       setUserProfile(newProfile);
     } catch (err) {
+      if (createdUser) {
+        try {
+          await deleteUser(createdUser);
+        } catch {
+          await signOut(auth).catch(() => undefined);
+        }
+      }
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'permission-denied' || code === 'firestore/permission-denied') {
+        throw new Error('Username atau nomor WhatsApp sudah digunakan. Silakan pilih yang lain.');
+      }
       throw new Error(mapFirebaseAuthError(err));
     } finally {
       isRegisteringRef.current = false;

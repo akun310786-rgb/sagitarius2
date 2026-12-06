@@ -68,6 +68,21 @@ async function seedDatabase() {
       updatedAt: now,
     });
 
+    await setDoc(doc(db, 'login_aliases', 'u_membera'), {
+      uid: MEMBER_A,
+      auth_email: 'member.a@example.com',
+      alias_type: 'username',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await setDoc(doc(db, 'login_aliases', 'u_memberb'), {
+      uid: MEMBER_B,
+      auth_email: 'member.b@example.com',
+      alias_type: 'username',
+      createdAt: now,
+      updatedAt: now,
+    });
+
     await setDoc(doc(db, 'users', AGEN_A), {
       uid: AGEN_A,
       nama: 'Agen Ciamis',
@@ -353,6 +368,7 @@ async function runTests() {
       await assertFails(getDoc(doc(anon, 'door_prize_draws', 'draw_a')));
       await assertFails(getDocs(collection(anon, 'warehouse_inventory')));
       await assertFails(getDocs(collection(anon, 'contact_messages')));
+      await assertFails(getDoc(doc(anon, 'login_aliases', 'u_membera')));
       await assertFails(getDocs(collection(anon, 'login_aliases')));
     });
 
@@ -360,8 +376,10 @@ async function runTests() {
       const memberA = testEnv.authenticatedContext(MEMBER_A).firestore();
       await assertSucceeds(getDoc(doc(memberA, 'subscriptions', 'sub_a')));
       await assertSucceeds(getDocs(query(collection(memberA, 'subscriptions'), where('member_id', '==', MEMBER_A))));
+      await assertSucceeds(getDoc(doc(memberA, 'login_aliases', 'u_membera')));
 
       await assertFails(getDoc(doc(memberA, 'users', MEMBER_B)));
+      await assertFails(getDoc(doc(memberA, 'login_aliases', 'u_memberb')));
       await assertFails(getDoc(doc(memberA, 'subscriptions', 'sub_b')));
       await assertFails(getDoc(doc(memberA, 'deposits', 'dep_b_pending')));
       await assertFails(getDocs(collection(memberA, 'subscriptions')));
@@ -697,8 +715,47 @@ async function runTests() {
       }));
     });
 
+    await check('10. Pendaftaran member baru dapat membuat profil dan alias, tanpa membaca alias pengguna lain', async () => {
+      const newUid = 'member_new_uid';
+      const newMember = testEnv.authenticatedContext(newUid).firestore();
+      await assertSucceeds(setDoc(doc(newMember, 'users', newUid), {
+        uid: newUid,
+        nama: 'Member Baru',
+        username: 'memberbaru',
+        no_wa: '081234567890',
+        email: '',
+        role: 'member',
+        wilayah: 'Ciamis',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }));
+      await assertSucceeds(setDoc(doc(newMember, 'login_aliases', 'wa_6281234567890'), {
+        uid: newUid,
+        auth_email: 'wa.6281234567890@member.sagitariusparcel.com',
+        alias_type: 'wa',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }));
+      await assertSucceeds(setDoc(doc(newMember, 'login_aliases', 'u_memberbaru'), {
+        uid: newUid,
+        auth_email: 'wa.6281234567890@member.sagitariusparcel.com',
+        alias_type: 'username',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }));
+      await assertSucceeds(getDoc(doc(newMember, 'login_aliases', 'u_memberbaru')));
+      await assertFails(getDoc(doc(newMember, 'login_aliases', 'u_membera')));
+      await assertFails(setDoc(doc(newMember, 'login_aliases', 'u_membera'), {
+        uid: newUid,
+        auth_email: 'wa.6281234567890@member.sagitariusparcel.com',
+        alias_type: 'username',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }));
+    });
+
     console.log(`\nALL ${passed} SECURITY TEST SUITES PASSED!`);
-    assert.equal(passed, 9);
+    assert.equal(passed, 10);
   } finally {
     await testEnv.cleanup();
   }

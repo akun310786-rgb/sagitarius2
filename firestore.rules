@@ -336,6 +336,7 @@ service cloud.firestore {
       // through the rate-limited server endpoint instead of exposing this
       // collection to unauthenticated callers.
       allow get: if isSignedIn() && isValidId(aliasId) &&
+        (existing().uid == request.auth.uid || isAdmin()) &&
         (aliasId.matches('^wa_62[0-9]{6,15}$') || aliasId.matches('^u_[a-z0-9_]{3,40}$'));
       allow list: if false;
       allow create: if isSignedIn() && isValidId(aliasId) &&
