@@ -226,22 +226,19 @@ export default function App() {
     const unsubPkg = onSnapshot(
       collection(db, 'packages'),
       (snap) => {
-        if (!snap.empty) {
-          const fsPkgs = snap.docs.map((d) =>
+        const brochurePackageIds = new Set(DEFAULT_PACKAGES.map((pkg) => pkg.id));
+        const firestorePackages = snap.docs
+          .filter((d) => brochurePackageIds.has(d.id))
+          .map((d) =>
             resolvePackagePhoto({
               id: d.id,
               ...(d.data() as Omit<ParcelPackage, 'id'>),
             })
           );
-          if (fsPkgs.length >= 10) {
-            setPackages(fsPkgs);
-          } else {
-            const mergedMap = new Map<string, ParcelPackage>();
-            DEFAULT_PACKAGES.forEach((p) => mergedMap.set(p.id, p));
-            fsPkgs.forEach((p) => mergedMap.set(p.id, p));
-            setPackages(Array.from(mergedMap.values()));
-          }
-        }
+        const firestorePackageMap = new Map(firestorePackages.map((pkg) => [pkg.id, pkg]));
+        // Brochure catalog is the allowlist: keep its order and never show
+        // legacy/custom Firestore package documents that are not in the brochure.
+        setPackages(DEFAULT_PACKAGES.map((pkg) => firestorePackageMap.get(pkg.id) || pkg));
       },
       () => {
         // Retain default catalog if offline or uninitialized
