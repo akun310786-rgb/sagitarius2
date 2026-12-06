@@ -56,7 +56,8 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { getBlob, ref as storageRef } from 'firebase/storage';
+import { createAgentRegisteredMember, db, handleFirestoreError, OperationType, storage } from '../firebase';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   DEFAULT_AGENTS,
@@ -274,6 +275,16 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   const [appKodeDraft, setAppKodeDraft] = useState<Record<string, string>>({});
   const [processingAppId, setProcessingAppId] = useState<string | null>(null);
+  const [selectedAdminAgentId, setSelectedAdminAgentId] = useState<string | null>(null);
+  const [showAdminAgentRegistration, setShowAdminAgentRegistration] = useState(false);
+  const [adminAgentName, setAdminAgentName] = useState('');
+  const [adminAgentUsername, setAdminAgentUsername] = useState('');
+  const [adminAgentPhone, setAdminAgentPhone] = useState('');
+  const [adminAgentEmail, setAdminAgentEmail] = useState('');
+  const [adminAgentPassword, setAdminAgentPassword] = useState('');
+  const [adminAgentRegion, setAdminAgentRegion] = useState<WilayahPriangan>('Tasikmalaya');
+  const [adminAgentDistrict, setAdminAgentDistrict] = useState('');
+  const [savingAdminAgent, setSavingAdminAgent] = useState(false);
   const [selectedDetailMemberKey, setSelectedDetailMemberKey] = useState<string | null>(null);
   const [detailTxStatusFilter, setDetailTxStatusFilter] = useState<
     'all' | 'verified' | 'pending' | 'rejected'
@@ -423,8 +434,12 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
 
   // Offline Member Contract Registration Modal State
   const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const [offMemberId, setOffMemberId] = useState('__new__');
   const [offNama, setOffNama] = useState('');
   const [offWa, setOffWa] = useState('');
+  const [offUsername, setOffUsername] = useState('');
+  const [offEmail, setOffEmail] = useState('');
+  const [offPassword, setOffPassword] = useState('');
   const [offGrupArisan, setOffGrupArisan] = useState('');
   const [offPackageId, setOffPackageId] = useState<string>(packages[0]?.id || '');
   const [offFrekuensi, setOffFrekuensi] = useState<'harian' | 'mingguan'>('mingguan');
@@ -549,6 +564,17 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     }
     return [];
   }, [subscriptions, userProfile]);
+
+  const managedMemberAccounts = useMemo(() => {
+    const subscriptionMemberIds = new Set(managedSubscriptions.map((sub) => sub.member_id));
+    return allUsers
+      .filter(
+        (member) =>
+          member.role === 'member' &&
+          (member.agen_id === userProfile?.uid || subscriptionMemberIds.has(member.uid))
+      )
+      .sort((a, b) => a.nama.localeCompare(b.nama));
+  }, [allUsers, managedSubscriptions, userProfile?.uid]);
 
   const pendingDeposits = useMemo(() => {
     const subIds = new Set(managedSubscriptions.map((s) => s.id));
@@ -716,6 +742,16 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
   const filteredMemberProfiles = useMemo(() => {
     const q = contractSearch.trim().toLowerCase();
     return recruitedMemberProfiles.filter((m) => {
+      if (isAdmin && selectedAdminAgentId) {
+        const chosenAgent = agents.find((agent) => agent.id === selectedAdminAgentId);
+        const linked = allUsers.find((user) => user.uid === m.memberKey);
+        const attached = linked?.agen_id === selectedAdminAgentId ||
+          m.subscriptions.some(
+            (sub) => sub.agen_id === selectedAdminAgentId ||
+              Boolean(chosenAgent?.kode_agen && sub.agen_kode === chosenAgent.kode_agen)
+          );
+        if (!attached) return false;
+      }
       if (contractWilayahFilter !== 'all' && m.wilayah !== contractWilayahFilter) return false;
       if (contractStatusFilter !== 'all') {
         const hasStatus = m.subscriptions.some((s) => s.status === contractStatusFilter);
@@ -746,6 +782,10 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     contractStatusFilter,
     contractWilayahFilter,
     contractGroupFilter,
+    isAdmin,
+    selectedAdminAgentId,
+    agents,
+    allUsers,
   ]);
 
   const selectedDetailMember = useMemo(
@@ -2691,6 +2731,10 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
   // --- Handler: Approve / Reject New Agent Application (Atomic with Audit Log) ---
   const handleApproveAgentApplication = async (app: AgentApplication) => {
     if (!userProfile || !isAdmin) return;
+    if (!app.ktp_path || !app.rekening_path) {
+      setStatusMessage(`Belum dapat memverifikasi ${app.nama}: foto KTP dan rekening harus lengkap terlebih dahulu.`);
+      return;
+    }
     const suggested = `AGT-${app.wilayah.slice(0, 3).toUpperCase()}-${app.applicant_uid.slice(0, 4).toUpperCase()}`;
     const kodeAgen = (appKodeDraft[app.id] || suggested)
       .trim()
@@ -2806,6 +2850,57 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     }
   };
 
+  const handlePreviewAgentDocument = async (path: string | undefined) => {
+    if (!path || !isAdmin) return;
+    try {
+      const blob = await getBlob(storageRef(storage, path));
+      setPreviewProof(URL.createObjectURL(blob));
+    } catch {
+      setStatusMessage('Dokumen tidak dapat dibuka. Pastikan Storage Rules sudah di-deploy.');
+    }
+  };
+
+  const handleAdminRegisterAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !userProfile) return;
+    const district = adminAgentDistrict.trim();
+    if (district.length < 2) {
+      setStatusMessage('Kecamatan/area pemasaran calon agen wajib diisi.');
+      return;
+    }
+    setSavingAdminAgent(true);
+    try {
+      const created = await createAgentRegisteredMember({
+        nama: adminAgentName.trim(),
+        username: adminAgentUsername.trim(),
+        no_wa: adminAgentPhone.trim(),
+        email: adminAgentEmail.trim(),
+        password: adminAgentPassword,
+        wilayah: adminAgentRegion,
+        agen_id: '',
+        agen_kode: '',
+        agentApplication: { kecamatan: district },
+      });
+      setShowAdminAgentRegistration(false);
+      setAdminAgentName('');
+      setAdminAgentUsername('');
+      setAdminAgentPhone('');
+      setAdminAgentEmail('');
+      setAdminAgentPassword('');
+      setAdminAgentDistrict('');
+      setStatusMessage(
+        `Akun calon agen ${created.nama} dibuat. Pengajuan masuk antrean verifikasi admin; berikan username dan kata sandi awal secara langsung.`
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Pendaftaran calon agen gagal.';
+      setStatusMessage(message.includes('permission') || message.includes('already')
+        ? 'Username atau nomor HP sudah digunakan, atau rules Firestore menolak pendaftaran.'
+        : message);
+    } finally {
+      setSavingAdminAgent(false);
+    }
+  };
+
   // --- Handler: Sync Master Defaults ---
   const handleSyncCatalogToFirestore = async () => {
     setSyncingCatalog(true);
@@ -2858,8 +2953,12 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
 
   // --- Handler: Open & Save Offline Member Contract ---
   const openOfflineRegistration = (preselectedPkgId?: string) => {
+    setOffMemberId('__new__');
     setOffNama('');
     setOffWa('');
+    setOffUsername('');
+    setOffEmail('');
+    setOffPassword('');
     setOffGrupArisan('');
     const chosenPkg =
       (preselectedPkgId ? packages.find((p) => p.id === preselectedPkgId) : null) || packages[0];
@@ -2881,16 +2980,53 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
       setStatusMessage('Pilih paket katalog terlebih dahulu.');
       return;
     }
-    const cleanName = offNama.trim();
+    const selectedMember =
+      offMemberId === '__new__'
+        ? null
+        : managedMemberAccounts.find((member) => member.uid === offMemberId) || null;
+    if (offMemberId !== '__new__' && !selectedMember) {
+      setStatusMessage('Member yang dipilih tidak ditemukan pada daftar binaan Anda.');
+      return;
+    }
+    const cleanName = selectedMember?.nama || offNama.trim();
+    const cleanPhone = selectedMember?.no_wa || offWa.trim();
     if (cleanName.length < 2) {
       setStatusMessage('Nama lengkap member minimal 2 karakter.');
       return;
     }
+    const normalizedPhone = cleanPhone.replace(/\D/g, '');
+    if (!selectedMember && normalizedPhone.length < 8) {
+      setStatusMessage('Nomor HP/WhatsApp member baru wajib diisi dengan minimal 8 digit.');
+      return;
+    }
+    const cleanUsername = offUsername.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (!selectedMember && cleanUsername.length < 3) {
+      setStatusMessage('Username member baru minimal 3 karakter.');
+      return;
+    }
+    if (!selectedMember && offPassword.length < 6) {
+      setStatusMessage('Kata sandi awal member minimal 6 karakter.');
+      return;
+    }
 
-    const durasi = Math.min(60, Math.max(1, Number(offDurasiMinggu) || 46));
-    const totalPeriods = offFrekuensi === 'harian' ? durasi * 7 : durasi;
-    const setoranNominal = Math.max(500, Math.ceil(pkg.harga_total / totalPeriods / 500) * 500);
-
+    const uangMingguan =
+      pkg.kategori === 'uang' && pkg.sub_kategori?.toLowerCase().includes('mingguan');
+    const frequency: 'harian' | 'mingguan' = pkg.kategori === 'uang'
+      ? uangMingguan ? 'mingguan' : 'harian'
+      : offFrekuensi;
+    const durationWeeks =
+      pkg.kategori === 'uang'
+        ? Math.ceil(pkg.durasi_hari / 7)
+        : Math.min(60, Math.max(1, Number(offDurasiMinggu) || 46));
+    const totalPeriods = frequency === 'harian' ? durationWeeks * 7 : durationWeeks;
+    const setoranNominal =
+      pkg.kategori === 'uang'
+        ? frequency === 'harian' ? pkg.setoran_harian : pkg.setoran_mingguan
+        : Math.max(
+            500,
+            Math.ceil(pkg.harga_total / totalPeriods / (frequency === 'harian' ? 100 : 500)) *
+              (frequency === 'harian' ? 100 : 500)
+          );
     const chosenAgent = agents.find((a) => a.id === offAgentId) || agents[0];
     const assignedAgenId =
       userProfile.role === 'agen' ? userProfile.uid : chosenAgent?.id || userProfile.uid;
@@ -2906,15 +3042,29 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
         ? userProfile.wilayah
         : offWilayah;
 
-    const cleanWaNote = offWa.trim();
-    const memberLabel = cleanWaNote ? `${cleanName} (${cleanWaNote})` : cleanName;
     const qrToken = `SGT-${effectiveWilayah.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
 
     setSavingOffline(true);
     try {
+      let memberId = selectedMember?.uid || '';
+      let createdAccount = false;
+      if (!selectedMember) {
+        const newMember = await createAgentRegisteredMember({
+          nama: cleanName,
+          username: cleanUsername,
+          no_wa: cleanPhone,
+          email: offEmail.trim(),
+          password: offPassword,
+          wilayah: effectiveWilayah,
+          agen_id: assignedAgenId,
+          agen_kode: assignedAgenKode,
+        });
+        memberId = newMember.uid;
+        createdAccount = true;
+      }
       const payload: Record<string, unknown> = {
-        member_id: `offline_${Date.now().toString(36)}`,
-        member_nama: memberLabel.slice(0, 100),
+        member_id: memberId,
+        member_nama: cleanName.slice(0, 100),
         agen_id: assignedAgenId,
         korwil_id: userProfile.role === 'korwil' ? userProfile.uid : '',
         agen_kode: assignedAgenKode.slice(0, 32),
@@ -2926,8 +3076,8 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
         target_nominal: pkg.harga_total,
         total_terkumpul: 0,
         setoran_nominal: setoranNominal,
-        frekuensi: offFrekuensi,
-        durasi_minggu: durasi,
+        frekuensi: frequency,
+        durasi_minggu: durationWeeks,
         status: 'aktif',
         status_pengiriman: 'menunggu_lunas',
         qr_code_token: qrToken,
@@ -2942,6 +3092,39 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
       const createdRef = await addDoc(collection(db, 'subscriptions'), payload);
 
       const offlineNotifs: Record<string, unknown>[] = [
+        ...(createdAccount
+          ? [{
+              recipient_type: 'admin',
+              recipient_uid: 'staff_admin',
+              wilayah: effectiveWilayah,
+              kategori: 'kontrak',
+              judul: `Member Baru Didaftarkan: ${cleanName}`,
+              pesan: `${cleanName} didaftarkan oleh ${userProfile.nama} sebagai member binaan Agen ${assignedAgenNama}. Paket ${pkg.nama_paket} (${formatRupiah(setoranNominal)}/${frequency}).`,
+              tautan_view: 'operasional',
+              tautan_tab: 'kontrak',
+              sender_uid: userProfile.uid,
+              sender_nama: userProfile.nama,
+              is_read: false,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }]
+          : []),
+        ...(createdAccount
+          ? [{
+              recipient_type: 'user',
+              recipient_uid: memberId,
+              wilayah: effectiveWilayah,
+              kategori: 'sistem',
+              judul: 'Akun Member Berhasil Dibuat',
+              pesan: `Akun member Anda telah dibuat oleh Agen ${assignedAgenNama}. Username: ${cleanUsername}. Simpan kata sandi awal yang diberikan agen dan segera ubah setelah masuk.`,
+              tautan_view: 'member',
+              sender_uid: userProfile.uid,
+              sender_nama: userProfile.nama,
+              is_read: false,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }]
+          : []),
         {
           recipient_type: 'agen',
           recipient_uid:
@@ -2951,7 +3134,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
           wilayah: effectiveWilayah,
           kategori: 'kontrak',
           judul: `Kontrak Offline Baru: ${cleanName}`,
-          pesan: `Member offline ${cleanName} (${pkg.nama_paket}, ${formatRupiah(setoranNominal)}/${offFrekuensi}) terdaftar dengan QR ${qrToken}.`,
+          pesan: `${cleanName} (${pkg.nama_paket}, ${formatRupiah(setoranNominal)}/${frequency}) terdaftar dengan QR ${qrToken}.`,
           tautan_view: 'operasional',
           tautan_tab: 'agen',
           sender_uid: userProfile.uid,
@@ -2961,14 +3144,14 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
           updatedAt: serverTimestamp(),
         },
       ];
-      if (!isAdmin) {
+      if (!isAdmin && !createdAccount) {
         offlineNotifs.push({
           recipient_type: 'admin',
           recipient_uid: 'staff_admin',
           wilayah: effectiveWilayah,
           kategori: 'kontrak',
           judul: `Pendaftaran Offline Agen: ${cleanName}`,
-          pesan: `${userProfile.nama} (${effectiveWilayah}) mendaftarkan member offline ${cleanName} untuk paket ${pkg.nama_paket}.`,
+          pesan: `${userProfile.nama} (${effectiveWilayah}) mendaftarkan/memberikan paket ${pkg.nama_paket} kepada ${cleanName}.`,
           tautan_view: 'operasional',
           tautan_tab: 'kontrak',
           sender_uid: userProfile.uid,
@@ -2985,7 +3168,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
       setSelectedSubId(createdRef.id);
       setShowOfflineModal(false);
       setStatusMessage(
-        `Kontrak offline untuk ${cleanName} (${pkg.nama_paket}) berhasil didaftarkan! Token QR: ${qrToken}.`
+        `${selectedMember ? 'Pembelian paket' : 'Akun member dan paket'} untuk ${cleanName} (${pkg.nama_paket}) berhasil diproses! Setoran ${formatRupiah(setoranNominal)}/${frequency}. Token QR: ${qrToken}.`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'subscriptions');
@@ -3666,14 +3849,35 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
               </h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openOfflineRegistration()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#144738] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <span>{isAgen ? 'Tambah Member / Kontrak' : 'Kontrak Baru'}</span>
-              </button>
+              {isAdmin ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openOfflineRegistration()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#144738] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Daftar Member</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminAgentRegistration(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0C3328] bg-white px-4 py-2 text-xs font-semibold text-[#0C3328] hover:bg-stone-50 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>Daftar Agen</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openOfflineRegistration()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#144738] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Daftar Member &amp; Beli Paket</span>
+                </button>
+              )}
               {isAdmin && (
                 <button
                   type="button"
@@ -4711,6 +4915,42 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
       {/* TAB 2: MEMBER REKRUTAN & KONTRAK + PENGIRIMAN QR */}
       {activeTab === 'kontrak' && (
         <div className="rounded-xl border border-stone-200 bg-white p-5 space-y-5">
+          {isAdmin && (
+            <section className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">Daftar Agen &amp; Member Binaan</h3>
+                  <p className="text-xs text-stone-600">Pilih nama agen untuk melihat daftar member binaannya.</p>
+                </div>
+                {selectedAdminAgentId && (
+                  <button type="button" onClick={() => setSelectedAdminAgentId(null)}
+                    className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700">
+                    Tampilkan Semua
+                  </button>
+                )}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {agents.map((agent) => {
+                  const memberCount = allUsers.filter((member) => member.role === 'member' &&
+                    (member.agen_id === agent.id || managedSubscriptions.some((sub) =>
+                      sub.member_id === member.uid && (sub.agen_id === agent.id || sub.agen_kode === agent.kode_agen)
+                    ))).length;
+                  return (
+                    <button key={agent.id} type="button"
+                      onClick={() => {
+                        setSelectedAdminAgentId(agent.id);
+                        setKontrakSubTab('members');
+                      }}
+                      className={`rounded-lg border p-3 text-left transition ${selectedAdminAgentId === agent.id ? 'border-emerald-700 bg-emerald-50' : 'border-stone-200 bg-white hover:border-emerald-500'}`}>
+                      <span className="block text-sm font-bold text-stone-900">{agent.nama}</span>
+                      <span className="mt-0.5 block text-[11px] text-stone-600">{agent.kode_agen} · {agent.wilayah}</span>
+                      <span className="mt-1 block text-xs font-semibold text-emerald-900">{memberCount} member binaan</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <div className="flex flex-col gap-3 border-b border-stone-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="font-display text-xl font-bold text-stone-900">
@@ -4725,14 +4965,14 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              {!isAdmin && <button
                 type="button"
                 onClick={() => openOfflineRegistration()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#381E5A] px-3.5 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#492975] cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 <span>{isAgen ? 'Daftarkan Member Baru' : 'Daftarkan Kontrak Member'}</span>
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() =>
@@ -4880,14 +5120,14 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                 <p className="mt-1 text-xs text-stone-500">
                   Bagikan link referral Anda di tab Komisi &amp; Riwayat Reseller atau daftarkan member baru secara langsung.
                 </p>
-                <button
+                {!isAdmin && <button
                   type="button"
                   onClick={() => openOfflineRegistration()}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-bold text-[#E8CA82] cursor-pointer"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   <span>Daftarkan Member Pertama</span>
-                </button>
+                </button>}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -7433,6 +7673,18 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                         {app.catatan && (
                           <p className="text-[11px] text-stone-500">Catatan: {app.catatan}</p>
                         )}
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button type="button" disabled={!app.ktp_path}
+                            onClick={() => void handlePreviewAgentDocument(app.ktp_path)}
+                            className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40">
+                            {app.ktp_path ? 'Periksa Foto KTP' : 'KTP belum diunggah'}
+                          </button>
+                          <button type="button" disabled={!app.rekening_path}
+                            onClick={() => void handlePreviewAgentDocument(app.rekening_path)}
+                            className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40">
+                            {app.rekening_path ? 'Periksa Foto Rekening' : 'Rekening belum diunggah'}
+                          </button>
+                        </div>
                         {app.assigned_kode_agen && (
                           <p className="font-mono-nums text-[11px] font-semibold text-emerald-800">
                             Kode Agen: {app.assigned_kode_agen}
@@ -8208,10 +8460,10 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
             <div className="flex items-center justify-between border-b border-[#E4DCCB]/70 pb-3">
               <div>
                 <h3 className="font-display text-xl font-bold text-[#381E5A]">
-                  Daftarkan Kontrak Member Baru
+                  Daftarkan Member &amp; Beli Paket
                 </h3>
                 <p className="text-xs text-stone-500">
-                  Pendaftaran kontrak langsung oleh Agen/Admin untuk member offline atau tanpa HP.
+                  Pilih member binaan atau buat akun member baru, lalu daftarkan paketnya.
                 </p>
               </div>
               <button
@@ -8224,6 +8476,37 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
             </div>
 
             <div className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Member yang akan dibelikan paket
+                </label>
+                <select
+                  value={offMemberId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setOffMemberId(nextId);
+                    const member = managedMemberAccounts.find((item) => item.uid === nextId);
+                    if (member) {
+                      setOffNama(member.nama);
+                      setOffWa(member.no_wa || '');
+                    } else {
+                      setOffNama('');
+                      setOffWa('');
+                    }
+                  }}
+                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                >
+                  <option value="__new__">+ Daftarkan member baru</option>
+                  {managedMemberAccounts.map((member) => (
+                    <option key={member.uid} value={member.uid}>
+                      {member.nama} · {member.no_wa || member.username || 'Member binaan'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {offMemberId === '__new__' ? (
+                <>
               <div>
                 <label className="block text-xs font-semibold text-stone-700">
                   Nama Lengkap Member
@@ -8243,10 +8526,11 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700">
-                    No. WhatsApp (Opsional)
+                    No. HP / WhatsApp (wajib untuk login)
                   </label>
                   <input
                     type="tel"
+                    required
                     maxLength={20}
                     value={offWa}
                     onChange={(e) => setOffWa(e.target.value)}
@@ -8274,6 +8558,58 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   </select>
                 </div>
               </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700">Username</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={40}
+                    value={offUsername}
+                    onChange={(e) => setOffUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                    placeholder="contoh: siti_aminah"
+                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700">
+                    Email (opsional)
+                  </label>
+                  <input
+                    type="email"
+                    maxLength={150}
+                    value={offEmail}
+                    onChange={(e) => setOffEmail(e.target.value)}
+                    placeholder="Email untuk kontak"
+                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Kata Sandi Awal (serahkan langsung ke member)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={100}
+                  value={offPassword}
+                  onChange={(e) => setOffPassword(e.target.value)}
+                  autoComplete="new-password"
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                />
+                <p className="mt-1 text-[11px] text-stone-500">
+                  Kata sandi tidak disimpan di Firestore. Login awal bisa memakai nomor HP ini.
+                </p>
+              </div>
+                </>
+              ) : (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  Paket akan ditambahkan ke akun {managedMemberAccounts.find((m) => m.uid === offMemberId)?.nama}.
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-stone-700">
@@ -8284,11 +8620,33 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   onChange={(e) => setOffPackageId(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
                 >
-                  {packages.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nama_paket} — {formatRupiah(p.harga_total)}
-                    </option>
-                  ))}
+                  {[
+                    { label: 'Paket Barang · Bunda', items: packages.filter((p) => p.kategori === 'bunda') },
+                    { label: 'Paket Barang · Anak', items: packages.filter((p) => p.kategori === 'anak') },
+                    { label: 'Paket Barang · Pilihan', items: packages.filter((p) => p.kategori === 'pilihan') },
+                    { label: 'Paket Uang · Munggahan Harian', items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Munggahan Harian')) },
+                    { label: 'Paket Uang · Munggahan Mingguan', items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Munggahan Mingguan')) },
+                    { label: 'Paket Uang · Lebaran Harian', items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Lebaran Harian')) },
+                    { label: 'Paket Uang · Lebaran Mingguan', items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Lebaran Mingguan')) },
+                    { label: 'Paket Satuan', items: packages.filter((p) => p.kategori === 'satuan') },
+                  ].map((group) =>
+                    group.items.length ? (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.items.map((p) => {
+                          const weeklyMoney =
+                            p.kategori === 'uang' && p.sub_kategori?.toLowerCase().includes('mingguan');
+                          const installment = weeklyMoney
+                            ? `${formatRupiah(p.setoran_mingguan)}/minggu`
+                            : `${formatRupiah(p.setoran_harian)}/hari`;
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {p.nama_paket} · Setor {installment} · Target {formatRupiah(p.harga_total)}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ) : null
+                  )}
                 </select>
               </div>
 
@@ -8297,10 +8655,11 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   <label className="block text-xs font-semibold text-stone-700">
                     Frekuensi Setoran
                   </label>
-                  <select
-                    value={offFrekuensi}
-                    onChange={(e) => setOffFrekuensi(e.target.value as 'harian' | 'mingguan')}
-                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                    <select
+                      value={offFrekuensi}
+                      disabled={packages.find((p) => p.id === offPackageId)?.kategori === 'uang'}
+                      onChange={(e) => setOffFrekuensi(e.target.value as 'harian' | 'mingguan')}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 disabled:bg-stone-100"
                   >
                     <option value="harian">Harian (Setiap Hari)</option>
                     <option value="mingguan">Mingguan (Jemput Bola)</option>
@@ -8316,8 +8675,9 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                     max={60}
                     required
                     value={offDurasiMinggu}
+                    disabled={packages.find((p) => p.id === offPackageId)?.kategori === 'uang'}
                     onChange={(e) => setOffDurasiMinggu(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono-nums text-sm text-stone-900"
+                    className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono-nums text-sm text-stone-900 disabled:bg-stone-100"
                   />
                 </div>
               </div>
@@ -8369,7 +8729,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                 disabled={savingOffline}
                 className="rounded-lg bg-[#0C3328] px-5 py-2 text-xs font-bold text-[#E8CA82] hover:bg-[#144738] disabled:opacity-60 cursor-pointer"
               >
-                {savingOffline ? 'Mendaftarkan...' : 'Simpan Kontrak Member'}
+                {savingOffline ? 'Memproses...' : 'Daftarkan & Beli Paket'}
               </button>
             </div>
           </form>
@@ -9080,6 +9440,71 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
               className="max-h-[70dvh] w-full rounded-lg bg-stone-100 object-contain"
             />
           </div>
+        </div>
+      )}
+
+      {showAdminAgentRegistration && isAdmin && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-stone-950/70 p-3">
+          <form onSubmit={handleAdminRegisterAgent}
+            className="max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between border-b border-stone-200 pb-3">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#381E5A]">Daftarkan Calon Agen</h2>
+                <p className="text-xs text-stone-600">Akun dibuat sebagai calon agen dan masuk antrean persetujuan admin.</p>
+              </div>
+              <button type="button" onClick={() => setShowAdminAgentRegistration(false)} aria-label="Tutup">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <label className="block text-xs font-semibold">Nama lengkap
+              <input required minLength={2} maxLength={100} value={adminAgentName}
+                onChange={(e) => setAdminAgentName(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">Username
+                <input required minLength={3} maxLength={40} value={adminAgentUsername}
+                  onChange={(e) => setAdminAgentUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              </label>
+              <label className="block text-xs font-semibold">Nomor HP / WhatsApp
+                <input required type="tel" minLength={8} maxLength={20} value={adminAgentPhone}
+                  onChange={(e) => setAdminAgentPhone(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">Email (opsional)
+                <input type="email" maxLength={150} value={adminAgentEmail}
+                  onChange={(e) => setAdminAgentEmail(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              </label>
+              <label className="block text-xs font-semibold">Wilayah
+                <select value={adminAgentRegion} onChange={(e) => setAdminAgentRegion(e.target.value as WilayahPriangan)}
+                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+                  {WILAYAH_LIST.map((wilayahItem) => <option key={wilayahItem} value={wilayahItem}>{wilayahItem}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="block text-xs font-semibold">Kecamatan / Area
+              <input required minLength={2} maxLength={80} value={adminAgentDistrict}
+                onChange={(e) => setAdminAgentDistrict(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-xs font-semibold">Kata sandi awal (serahkan langsung)
+              <input required type="password" minLength={6} maxLength={100} autoComplete="new-password"
+                value={adminAgentPassword} onChange={(e) => setAdminAgentPassword(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+            </label>
+            <div className="flex justify-end gap-2 border-t border-stone-100 pt-3">
+              <button type="button" onClick={() => setShowAdminAgentRegistration(false)}
+                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold">Batal</button>
+              <button type="submit" disabled={savingAdminAgent}
+                className="rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-bold text-[#E8CA82] disabled:opacity-60">
+                {savingAdminAgent ? 'Mendaftarkan...' : 'Daftarkan & Kirim untuk Verifikasi'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

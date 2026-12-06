@@ -1,5 +1,6 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import { createUserWithEmailAndPassword, deleteUser, getAuth, GoogleAuthProvider, signOut, updateProfile } from 'firebase/auth';
+import { getStorage } from 'firebase/storage';
 import {
   doc,
   getDocFromServer,
@@ -7,6 +8,8 @@ import {
   memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
+  serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -41,6 +44,138 @@ export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const storage = getStorage(app);
+
+export interface AgentRegisteredMemberInput {
+  nama: string;
+  username: string;
+  no_wa: string;
+  email?: string;
+  password: string;
+  wilayah: string;
+  agen_id: string;
+  agen_kode: string;
+  agentApplication?: { kecamatan: string; catatan?: string };
+}
+
+/**
+ * Creates a member account without replacing the currently signed-in agent.
+ * The secondary Firebase app is short-lived and its Auth session is signed out
+ * before it is disposed.
+ */
+export async function createAgentRegisteredMember(input: AgentRegisteredMemberInput) {
+  const phoneDigits = input.no_wa.replace(/\D/g, '');
+  const normalizedPhone = phoneDigits.startsWith('0')
+    ? `62${phoneDigits.slice(1)}`
+    : phoneDigits.startsWith('62')
+      ? phoneDigits
+      : `62${phoneDigits}`;
+  const username = input.username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  const authEmail = `wa.${normalizedPhone}@member.sagitariusparcel.com`;
+  const secondaryApp = initializeApp(
+    firebaseConfig,
+    `agent-registration-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  const secondaryAuth = getAuth(secondaryApp);
+  let createdUser: Awaited<ReturnType<typeof createUserWithEmailAndPassword>>['user'] | null = null;
+
+  try {
+    const credential = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      authEmail,
+      input.password
+    );
+    createdUser = credential.user;
+    await updateProfile(credential.user, { displayName: input.nama.trim() });
+
+    const memberDb = initializeFirestore(
+      secondaryApp,
+      { experimentalForceLongPolling: true, localCache: memoryLocalCache() },
+      firebaseConfig.firestoreDatabaseId
+    );
+    const batch = writeBatch(memberDb);
+    const now = serverTimestamp();
+    batch.set(doc(memberDb, 'users', credential.user.uid), {
+      uid: credential.user.uid,
+      nama: input.nama.trim().slice(0, 100),
+      username,
+      no_wa: input.no_wa.trim().slice(0, 20),
+      email: (input.email || '').trim().toLowerCase().slice(0, 150),
+      role: 'member',
+      wilayah: input.wilayah,
+      agen_id: input.agen_id,
+      kode_agen: input.agen_kode,
+      createdAt: now,
+      updatedAt: now,
+    });
+    batch.set(doc(memberDb, 'login_aliases', `wa_${normalizedPhone}`), {
+      uid: credential.user.uid,
+      auth_email: authEmail,
+      alias_type: 'wa',
+      createdAt: now,
+      updatedAt: now,
+    });
+    batch.set(doc(memberDb, 'login_aliases', `u_${username}`), {
+      uid: credential.user.uid,
+      auth_email: authEmail,
+      alias_type: 'username',
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (input.agentApplication) {
+      batch.set(doc(memberDb, 'agent_applications', credential.user.uid), {
+        applicant_uid: credential.user.uid,
+        nama: input.nama.trim().slice(0, 100),
+        username,
+        no_wa: input.no_wa.trim().slice(0, 20),
+        ...(input.email ? { email: input.email.trim().toLowerCase().slice(0, 150) } : {}),
+        wilayah: input.wilayah,
+        kecamatan: input.agentApplication.kecamatan.trim().slice(0, 80),
+        ...(input.agentApplication.catatan
+          ? { catatan: input.agentApplication.catatan.trim().slice(0, 300) }
+          : {}),
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      });
+      batch.set(doc(memberDb, 'notifications', `agent-application-${credential.user.uid}`), {
+        recipient_type: 'admin',
+        recipient_uid: 'staff_admin',
+        wilayah: input.wilayah,
+        kategori: 'pendaftaran_agen',
+        judul: 'Pendaftaran Agen Baru Masuk',
+        pesan: `${input.nama.trim()} (${input.no_wa.trim()}) didaftarkan oleh Admin sebagai calon agen wilayah ${input.wilayah} — ${input.agentApplication.kecamatan.trim()}.`,
+        tautan_view: 'operasional',
+        tautan_tab: 'users',
+        sender_uid: credential.user.uid,
+        sender_nama: input.nama.trim(),
+        is_read: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+    return {
+      uid: credential.user.uid,
+      authEmail,
+      nama: input.nama.trim(),
+      no_wa: input.no_wa.trim(),
+      wilayah: input.wilayah,
+    };
+  } catch (err) {
+    if (createdUser) {
+      try {
+        await deleteUser(createdUser);
+      } catch {
+        // Preserve the original registration failure.
+      }
+    }
+    throw err;
+  } finally {
+    await signOut(secondaryAuth).catch(() => undefined);
+    await deleteApp(secondaryApp).catch(() => undefined);
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -41,7 +41,8 @@ import {
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { ref, uploadBytes } from 'firebase/storage';
+import { db, handleFirestoreError, OperationType, storage } from '../firebase';
 import { formatRupiah, formatWhatsAppUrl } from '../data/catalogData';
 import {
   AgentApplication,
@@ -185,6 +186,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
   const [receiptDeposit, setReceiptDeposit] = useState<Deposit | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string>('');
   const [copiedBank, setCopiedBank] = useState(false);
+  const [uploadingAgentDocument, setUploadingAgentDocument] = useState<'ktp' | 'rekening' | null>(null);
   const [copiedQris, setCopiedQris] = useState(false);
 
   // Contract Controls: Expand Package Items / Grup Arisan
@@ -230,6 +232,38 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     if (lockedSimulation && !showNewContractForm) return lockedSimulation.packageItem;
     return packages.find((p) => p.id === pkgId) || packages[0];
   }, [packages, pkgId, lockedSimulation, showNewContractForm]);
+  const isMoneyPackage = selectedPkgForNew?.kategori === 'uang';
+  const moneyFrequency: 'harian' | 'mingguan' =
+    selectedPkgForNew?.sub_kategori?.toLowerCase().includes('mingguan') ? 'mingguan' : 'harian';
+  const effectiveFrequency = isMoneyPackage ? moneyFrequency : frekuensi;
+  const effectiveDurationWeeks = isMoneyPackage
+    ? Math.ceil((selectedPkgForNew?.durasi_hari || 325) / 7)
+    : durasiMinggu;
+  const packageOptionGroups = useMemo(
+    () => [
+      { label: 'Paket Barang · Bunda', items: packages.filter((p) => p.kategori === 'bunda') },
+      { label: 'Paket Barang · Anak', items: packages.filter((p) => p.kategori === 'anak') },
+      { label: 'Paket Barang · Pilihan', items: packages.filter((p) => p.kategori === 'pilihan') },
+      {
+        label: 'Paket Uang · Munggahan Harian',
+        items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Munggahan Harian')),
+      },
+      {
+        label: 'Paket Uang · Munggahan Mingguan',
+        items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Munggahan Mingguan')),
+      },
+      {
+        label: 'Paket Uang · Lebaran Harian',
+        items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Lebaran Harian')),
+      },
+      {
+        label: 'Paket Uang · Lebaran Mingguan',
+        items: packages.filter((p) => p.kategori === 'uang' && p.sub_kategori?.startsWith('Lebaran Mingguan')),
+      },
+      { label: 'Paket Satuan', items: packages.filter((p) => p.kategori === 'satuan') },
+    ],
+    [packages]
+  );
 
   const selectedAgentForNew = useMemo(
     () => agents.find((a) => a.id === agentId) || agents[0],
@@ -291,6 +325,33 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     }
   };
 
+  const handleUploadAgentDocument = async (
+    app: AgentApplication,
+    documentType: 'ktp' | 'rekening',
+    file: File | undefined
+  ) => {
+    if (!file || !userProfile || app.applicant_uid !== userProfile.uid) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      setFeedbackMsg('Dokumen harus berupa gambar JPG, PNG, atau WebP maksimal 10 MB.');
+      return;
+    }
+    setUploadingAgentDocument(documentType);
+    try {
+      const path = `agent_verification/${userProfile.uid}/${documentType}`;
+      await uploadBytes(ref(storage, path), file, { contentType: file.type });
+      await updateDoc(doc(db, 'agent_applications', app.id), {
+        [`${documentType === 'ktp' ? 'ktp' : 'rekening'}_path`]: path,
+        updatedAt: serverTimestamp(),
+      });
+      setFeedbackMsg(`Foto ${documentType === 'ktp' ? 'KTP' : 'rekening'} berhasil dikirim secara privat untuk pemeriksaan admin.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `agent_applications/${app.id}`);
+      setFeedbackMsg('Gagal mengunggah dokumen. Silakan coba lagi.');
+    } finally {
+      setUploadingAgentDocument(null);
+    }
+  };
+
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userProfile) {
@@ -302,8 +363,11 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     setFeedbackMsg('');
     try {
       const targetNominal = selectedPkgForNew.harga_total;
-      const setoranNom =
-        frekuensi === 'harian'
+      const setoranNom = isMoneyPackage
+        ? effectiveFrequency === 'harian'
+          ? selectedPkgForNew.setoran_harian
+          : selectedPkgForNew.setoran_mingguan
+        : effectiveFrequency === 'harian'
           ? Math.ceil(targetNominal / (durasiMinggu * 7) / 100) * 100
           : Math.ceil(targetNominal / durasiMinggu / 500) * 500;
       const qrToken = `SGT-${selectedAgentForNew.wilayah.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
@@ -328,8 +392,8 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
         target_nominal: targetNominal,
         total_terkumpul: 0,
         setoran_nominal: setoranNom,
-        frekuensi,
-        durasi_minggu: durasiMinggu,
+        frekuensi: effectiveFrequency,
+        durasi_minggu: effectiveDurationWeeks,
         status: 'aktif',
         status_pengiriman: 'menunggu_lunas' as DeliveryStage,
         ...(cleanGrup ? { grup_arisan: cleanGrup } : {}),
@@ -368,7 +432,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
           wilayah: contractWilayah,
           kategori: 'kontrak',
           judul: `Member Baru: ${userProfile.nama}`,
-          pesan: `${userProfile.nama} membuka kontrak ${selectedPkgForNew.nama_paket} (${formatRupiah(setoranNom)}/${frekuensi}) di bawah binaan Anda.`,
+          pesan: `${userProfile.nama} membeli paket ${selectedPkgForNew.nama_paket} (${formatRupiah(setoranNom)}/${effectiveFrequency}) di bawah binaan Anda.`,
           tautan_view: 'operasional',
           tautan_tab: 'agen',
           sender_uid: userProfile.uid,
@@ -827,9 +891,32 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
             </p>
             <p className="mt-1 break-words">
               {app.status === 'pending'
-                ? 'Tim Admin Pusat sedang meninjau pengajuan kemitraan agen Anda. Notifikasi realtime akan muncul pada ikon pesan di pojok kanan bawah segera setelah kode agen Anda aktif.'
+                ? 'Lengkapi foto KTP dan halaman buku rekening atas nama Anda. Dokumen hanya bisa dilihat oleh Anda dan admin untuk verifikasi.'
                 : app.review_note || 'Silakan hubungi CS Resmi 0813 2438 3479 untuk informasi lebih lanjut.'}
             </p>
+            {app.status === 'pending' && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {([
+                  ['ktp', 'Foto KTP', app.ktp_path],
+                  ['rekening', 'Foto Rekening', app.rekening_path],
+                ] as const).map(([type, label, path]) => (
+                  <label key={type} className="rounded-lg border border-amber-200 bg-white p-3">
+                    <span className="block font-semibold">{label} {path ? '· Sudah terkirim' : '· Wajib'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingAgentDocument !== null}
+                      onChange={(event) => {
+                        void handleUploadAgentDocument(app, type, event.target.files?.[0]);
+                        event.currentTarget.value = '';
+                      }}
+                      className="mt-1 block w-full text-[11px]"
+                    />
+                    {uploadingAgentDocument === type && <span className="mt-1 block">Mengunggah...</span>}
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         ))}
 
@@ -860,7 +947,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C3328] px-3.5 py-2 text-xs font-semibold text-[#E8CA82] transition hover:bg-[#144738] cursor-pointer"
           >
             <Plus className="h-4 w-4 shrink-0" />
-            <span>{showNewContractForm ? 'Tutup Form Daftar' : 'Tambah Kontrak Paket'}</span>
+            <span>{showNewContractForm ? 'Tutup Form' : 'Beli Paket'}</span>
           </button>
         </div>
       </div>
@@ -908,11 +995,25 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                 }}
                 className="mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#381E5A] focus:outline-none"
               >
-                {packages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nama_paket} ({formatRupiah(p.harga_total)})
-                  </option>
-                ))}
+                {packageOptionGroups.map((group) =>
+                  group.items.length > 0 ? (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.items.map((p) => {
+                        const installment =
+                          p.kategori === 'uang'
+                            ? p.sub_kategori?.toLowerCase().includes('mingguan')
+                              ? `${formatRupiah(p.setoran_mingguan)}/minggu`
+                              : `${formatRupiah(p.setoran_harian)}/hari`
+                            : `${formatRupiah(p.setoran_harian)}/hari`;
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {p.nama_paket} · Setor {installment} · Target {formatRupiah(p.harga_total)}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  ) : null
+                )}
               </select>
             </div>
 
@@ -958,9 +1059,10 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               </label>
               <div className="mt-1.5 flex gap-2">
                 <select
-                  value={frekuensi}
+                  value={effectiveFrequency}
+                  disabled={isMoneyPackage}
                   onChange={(e) => setFrekuensi(e.target.value as 'harian' | 'mingguan')}
-                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-900"
+                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-900 disabled:bg-stone-100"
                 >
                   <option value="mingguan">Mingguan</option>
                   <option value="harian">Harian</option>
@@ -969,9 +1071,10 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                   type="number"
                   min={12}
                   max={52}
-                  value={durasiMinggu}
+                  value={effectiveDurationWeeks}
+                  disabled={isMoneyPackage}
                   onChange={(e) => setDurasiMinggu(Number(e.target.value))}
-                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 font-mono-nums text-sm text-stone-900"
+                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 font-mono-nums text-sm text-stone-900 disabled:bg-stone-100"
                 />
               </div>
             </div>
@@ -1023,7 +1126,7 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               disabled={submittingContract}
               className="rounded-xl bg-[#0C3328] px-6 py-2.5 text-sm font-semibold text-[#E8CA82] transition hover:bg-[#144738] disabled:opacity-60 cursor-pointer"
             >
-              {submittingContract ? 'Menyimpan Kontrak...' : 'Aktifkan Kontrak Tabungan'}
+              {submittingContract ? 'Memproses Pembelian...' : 'Beli Paket'}
             </button>
           </div>
         </form>

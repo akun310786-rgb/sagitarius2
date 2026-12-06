@@ -1,0 +1,31 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userProfile(uid) {
+      return firestore.get(/databases/ai-studio-b6d1e2ea-ea99-4898-8471-5e84f0e14048/documents/users/$(uid)).data;
+    }
+
+    function isAdmin() {
+      return signedIn() && userProfile(request.auth.uid).role == 'admin';
+    }
+
+    match /agent_verification/{uid}/{documentType} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn() &&
+        request.auth.uid == uid &&
+        userProfile(uid).role == 'member' &&
+        documentType in ['ktp', 'rekening'] &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

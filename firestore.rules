@@ -289,7 +289,7 @@ service cloud.firestore {
 
     function isValidAgentApplication(data) {
       return data.keys().hasAll(['applicant_uid', 'nama', 'no_wa', 'wilayah', 'kecamatan', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['applicant_uid', 'nama', 'username', 'no_wa', 'email', 'wilayah', 'kecamatan', 'catatan', 'status', 'assigned_kode_agen', 'review_note', 'reviewed_by', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['applicant_uid', 'nama', 'username', 'no_wa', 'email', 'wilayah', 'kecamatan', 'catatan', 'status', 'assigned_kode_agen', 'review_note', 'reviewed_by', 'ktp_path', 'rekening_path', 'createdAt', 'updatedAt']) &&
         isValidId(data.applicant_uid) &&
         data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100 &&
         (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
@@ -302,6 +302,8 @@ service cloud.firestore {
         (!('assigned_kode_agen' in data) || (data.assigned_kode_agen is string && data.assigned_kode_agen.size() <= 32)) &&
         (!('review_note' in data) || (data.review_note is string && data.review_note.size() <= 250)) &&
         (!('reviewed_by' in data) || (data.reviewed_by is string && data.reviewed_by.size() <= 100)) &&
+        (!('ktp_path' in data) || (data.ktp_path is string && data.ktp_path == 'agent_verification/' + data.applicant_uid + '/ktp')) &&
+        (!('rekening_path' in data) || (data.rekening_path is string && data.rekening_path == 'agent_verification/' + data.applicant_uid + '/rekening')) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -716,13 +718,20 @@ service cloud.firestore {
         !('reviewed_by' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(applicationId) &&
+      allow update: if isSignedIn() && isValidId(applicationId) &&
         isValidAgentApplication(incoming()) &&
         existing().status == 'pending' &&
-        incoming().status in ['approved', 'rejected'] &&
         incoming().applicant_uid == existing().applicant_uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().status in ['approved', 'rejected']) ||
+          (
+            applicationId == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ktp_path', 'rekening_path', 'updatedAt'])
+          )
+        );
       allow delete: if isAdmin() && isValidId(applicationId);
     }
 

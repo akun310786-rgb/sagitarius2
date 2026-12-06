@@ -329,6 +329,84 @@ export const PAKET_UANG_TABLES = {
   ],
 };
 
+type MoneyPackagePlan = {
+  id: string;
+  name: string;
+  subCategory: string;
+  durationDays: number;
+  frequency: 'harian' | 'mingguan';
+  rows: Array<{ setoran: number; hasil: number }>;
+  pickup: string;
+};
+
+const MONEY_PACKAGE_PLANS: MoneyPackagePlan[] = [
+  {
+    id: 'munggahan_harian',
+    name: 'Paket Uang Munggahan Harian',
+    subCategory: 'Munggahan Harian · 295 Hari',
+    durationDays: 295,
+    frequency: 'harian',
+    rows: PAKET_UANG_TABLES.munggahanHarian295,
+    pickup: 'Lebih Awal (Menjelang Munggahan)',
+  },
+  {
+    id: 'munggahan_mingguan',
+    name: 'Paket Uang Munggahan Mingguan',
+    subCategory: 'Munggahan Mingguan · 42 Minggu',
+    durationDays: 294,
+    frequency: 'mingguan',
+    rows: PAKET_UANG_TABLES.munggahanMingguan42,
+    pickup: 'Lebih Awal (Menjelang Munggahan)',
+  },
+  {
+    id: 'lebaran_harian',
+    name: 'Paket Uang Lebaran Harian',
+    subCategory: 'Lebaran Harian · 325 Hari',
+    durationDays: 325,
+    frequency: 'harian',
+    rows: PAKET_UANG_TABLES.lebaranHarian325,
+    pickup: 'Lebih Awal (Sebelum Lebaran)',
+  },
+  {
+    id: 'lebaran_mingguan',
+    name: 'Paket Uang Lebaran Mingguan',
+    subCategory: 'Lebaran Mingguan · 45 Minggu',
+    durationDays: 315,
+    frequency: 'mingguan',
+    rows: PAKET_UANG_TABLES.lebaranMingguan45,
+    pickup: 'Lebih Awal (Sebelum Lebaran)',
+  },
+];
+
+const MONEY_PACKAGES: ParcelPackage[] = MONEY_PACKAGE_PLANS.flatMap((plan) =>
+  plan.rows.map(({ setoran, hasil }) => {
+    const installmentLabel =
+      plan.frequency === 'harian'
+        ? `${formatRupiah(setoran)}/hari`
+        : `${formatRupiah(setoran)}/minggu`;
+    return {
+      id: `pkg_uang_${plan.id}_${setoran}`,
+      nama_paket: `${plan.name} · ${installmentLabel}`,
+      kategori: 'uang',
+      sub_kategori: plan.subCategory,
+      harga_total: hasil,
+      setoran_harian: plan.frequency === 'harian' ? setoran : Math.max(100, Math.round(setoran / 7)),
+      setoran_mingguan: plan.frequency === 'mingguan' ? setoran : setoran * 7,
+      durasi_hari: plan.durationDays,
+      bobot_kg: 0.5,
+      daftar_isi: [
+        `Setoran ${installmentLabel}`,
+        `Pencairan dana tunai ${formatRupiah(hasil)}`,
+        `Program ${plan.subCategory}`,
+      ],
+      bonus_thr: 0,
+      foto_url: BROCHURE_UANG,
+      jadwal_ambil: plan.pickup,
+      deskripsi_singkat: `Setoran ${installmentLabel} selama ${plan.subCategory} · Hasil ${formatRupiah(hasil)}.`,
+    };
+  })
+);
+
 // Exact packages matching the uploaded Canva catalogs
 export const CORE_PACKAGES: ParcelPackage[] = [
   // PAKET BUNDA (4 Varian - 325 Hari)
@@ -629,91 +707,7 @@ export const CORE_PACKAGES: ParcelPackage[] = [
     deskripsi_singkat: 'Cicilan Rp 10.000/hari · Paket Terbesar dengan THR Rp 2.000.000.',
   },
 
-  // PAKET UANG (Munggahan & Lebaran - Brosur Resmi)
-  {
-    id: 'pkg_uang_munggahan_harian',
-    nama_paket: 'Paket Uang Munggahan (295 Hari)',
-    kategori: 'uang',
-    sub_kategori: 'Uang · 295 Hari (Rp 5.000/hr)',
-    harga_total: 1405000,
-    setoran_harian: 5000,
-    setoran_mingguan: 35000,
-    durasi_hari: 295,
-    bobot_kg: 0.5,
-    daftar_isi: [
-      'Pencairan Dana Tunai Rp 1.405.000 (untuk setoran Rp 5.000/hari)',
-      'Tersedia pilihan setoran Rp 1.000 s.d. Rp 20.000/hari (295 Hari)',
-      'Hasil akhir mulai Rp 265.000 hingga Rp 5.680.000',
-      'Paket Uang dibagikan lebih awal menjelang Munggahan',
-    ],
-    bonus_thr: 0,
-    foto_url: BROCHURE_UANG,
-    jadwal_ambil: 'Lebih Awal (Menjelang Munggahan)',
-    deskripsi_singkat: 'Tabungan uang tunai Munggahan 295 hari (tersedia Rp 1 rb – Rp 20 rb/hari).',
-  },
-  {
-    id: 'pkg_uang_munggahan_mingguan',
-    nama_paket: 'Paket Uang Munggahan (42 Minggu)',
-    kategori: 'uang',
-    sub_kategori: 'Uang · 42 Minggu (Rp 50.000/mg)',
-    harga_total: 2000000,
-    setoran_harian: 7000,
-    setoran_mingguan: 50000,
-    durasi_hari: 294,
-    bobot_kg: 0.5,
-    daftar_isi: [
-      'Pencairan Dana Tunai Rp 2.000.000 (untuk setoran Rp 50.000/minggu)',
-      'Tersedia pilihan Rp 20.000 s.d. Rp 200.000/minggu (42 Minggu)',
-      'Hasil akhir mulai Rp 800.000 hingga Rp 8.000.000',
-      'Paket Uang dibagikan lebih awal menjelang Munggahan',
-    ],
-    bonus_thr: 0,
-    foto_url: BROCHURE_UANG,
-    jadwal_ambil: 'Lebih Awal (Menjelang Munggahan)',
-    deskripsi_singkat: 'Tabungan uang mingguan Munggahan 42 minggu (Rp 20 rb – Rp 200 rb/mg).',
-  },
-  {
-    id: 'pkg_uang_lebaran_harian',
-    nama_paket: 'Paket Uang Lebaran (325 Hari)',
-    kategori: 'uang',
-    sub_kategori: 'Uang · 325 Hari (Rp 10.000/hr)',
-    harga_total: 3125000,
-    setoran_harian: 10000,
-    setoran_mingguan: 70000,
-    durasi_hari: 325,
-    bobot_kg: 0.5,
-    daftar_isi: [
-      'Pencairan Dana Tunai Rp 3.125.000 (untuk setoran Rp 10.000/hari)',
-      'Tersedia pilihan setoran Rp 5.000 s.d. Rp 20.000/hari (325 Hari)',
-      'Hasil akhir mulai Rp 1.550.000 hingga Rp 6.275.000',
-      'Dibagikan lebih awal sebelum Hari Raya Idul Fitri',
-    ],
-    bonus_thr: 0,
-    foto_url: BROCHURE_UANG,
-    jadwal_ambil: 'Lebih Awal (Sebelum Lebaran)',
-    deskripsi_singkat: 'Tabungan uang Lebaran 325 hari (Rp 5 rb – Rp 20 rb/hari).',
-  },
-  {
-    id: 'pkg_uang_lebaran_mingguan',
-    nama_paket: 'Paket Uang Lebaran (45 Minggu)',
-    kategori: 'uang',
-    sub_kategori: 'Uang · 45 Minggu (Rp 100.000/mg)',
-    harga_total: 4300000,
-    setoran_harian: 14000,
-    setoran_mingguan: 100000,
-    durasi_hari: 315,
-    bobot_kg: 0.5,
-    daftar_isi: [
-      'Pencairan Dana Tunai Rp 4.300.000 (untuk setoran Rp 100.000/minggu)',
-      'Tersedia pilihan Rp 20.000 s.d. Rp 200.000/minggu (45 Minggu)',
-      'Hasil akhir mulai Rp 860.000 hingga Rp 8.600.000',
-      'Dibagikan lebih awal sebelum Hari Raya Idul Fitri',
-    ],
-    bonus_thr: 0,
-    foto_url: BROCHURE_UANG,
-    jadwal_ambil: 'Lebih Awal (Sebelum Lebaran)',
-    deskripsi_singkat: 'Tabungan uang mingguan Lebaran 45 minggu (Rp 20 rb – Rp 200 rb/mg).',
-  },
+  ...MONEY_PACKAGES,
 ];
 
 // Exact 50 Barang Satuan (325 Hari) from Brochure Image

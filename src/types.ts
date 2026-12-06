@@ -268,6 +268,8 @@ export interface AgentApplication {
   assigned_kode_agen?: string;
   review_note?: string;
   reviewed_by?: string;
+  ktp_path?: string;
+  rekening_path?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
