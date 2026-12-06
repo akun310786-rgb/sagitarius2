@@ -754,8 +754,25 @@ async function runTests() {
       }));
     });
 
+    await check('11. Admin dapat mengedit nama hadiah Door Prize tanpa mengubah data pemenang', async () => {
+      const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+      const memberA = testEnv.authenticatedContext(MEMBER_A).firestore();
+      await assertSucceeds(updateDoc(doc(admin, 'door_prize_draws', 'draw_a'), {
+        hadiah: 'Rice Cooker',
+        updatedAt: serverTimestamp(),
+      }));
+      await assertFails(updateDoc(doc(admin, 'door_prize_draws', 'draw_a'), {
+        member_nama: 'Pemenang Palsu',
+        updatedAt: serverTimestamp(),
+      }));
+      await assertFails(updateDoc(doc(memberA, 'door_prize_draws', 'draw_a'), {
+        hadiah: 'Hadiah Palsu',
+        updatedAt: serverTimestamp(),
+      }));
+    });
+
     console.log(`\nALL ${passed} SECURITY TEST SUITES PASSED!`);
-    assert.equal(passed, 10);
+    assert.equal(passed, 11);
   } finally {
     await testEnv.cleanup();
   }

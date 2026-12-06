@@ -21,7 +21,7 @@ import { PackageCategory, ParcelPackage } from '../types';
 interface ResellerCatalogToolsTabProps {
   packages: ParcelPackage[];
   agentCode: string;
-  onRegisterMemberWithPackage: (pkgId: string) => void;
+  onRegisterMemberWithPackage?: (pkgId: string) => void;
   onPreviewImage: (src: string) => void;
 }
 
@@ -137,14 +137,14 @@ export const ResellerCatalogToolsTab: React.FC<ResellerCatalogToolsTabProps> = (
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>Kirim Penawaran WA</span>
               </a>
-              <button
+              {onRegisterMemberWithPackage && <button
                 type="button"
                 onClick={() => onRegisterMemberWithPackage(selectedCalcPkg.id)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-3.5 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#144738] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 <span>Daftarkan Paket Ini</span>
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -384,14 +384,14 @@ export const ResellerCatalogToolsTab: React.FC<ResellerCatalogToolsTabProps> = (
                       <MessageCircle className="h-3.5 w-3.5" />
                       <span>Bagikan WA</span>
                     </a>
-                    <button
+                    {onRegisterMemberWithPackage && <button
                       type="button"
                       onClick={() => onRegisterMemberWithPackage(pkg.id)}
                       className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0C3328] px-2.5 py-2 text-[11px] font-semibold text-[#E8CA82] hover:bg-[#144738] cursor-pointer"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
                       <span>Daftarkan</span>
-                    </button>
+                    </button>}
                   </div>
                 </div>
               );

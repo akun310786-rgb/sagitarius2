@@ -258,7 +258,9 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
   const [kontrakSubTab, setKontrakSubTab] = useState<
     'members' | 'contracts' | 'macet' | 'pengiriman'
   >(userProfile?.role === 'agen' ? 'members' : 'contracts');
-  const [txSubTab, setTxSubTab] = useState<'input' | 'harian' | 'riwayat'>('input');
+  const [txSubTab, setTxSubTab] = useState<'input' | 'harian' | 'riwayat'>(
+    userProfile?.role === 'agen' ? 'riwayat' : 'input'
+  );
   const [txHistoryStatusFilter, setTxHistoryStatusFilter] = useState<
     'all' | 'verified' | 'pending' | 'rejected'
   >(userProfile?.role === 'agen' ? 'all' : 'verified');
@@ -299,6 +301,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     if (role === 'agen') {
       setActiveTab('kontrak');
       setKontrakSubTab('members');
+      setTxSubTab('riwayat');
       setTxHistoryStatusFilter('all');
       if (korwilSubTab === 'wilayah') {
         setKorwilSubTab('tutup_kas');
@@ -327,7 +330,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     if (validTabs.includes(normalizedTab as AdminTab)) {
       if (
         userProfile?.role === 'agen' &&
-        !['agen', 'kontrak', 'korwil', 'katalog', 'bantuan'].includes(normalizedTab)
+        !['agen', 'kontrak'].includes(normalizedTab)
       ) {
         setActiveTab('kontrak');
       } else {
@@ -464,6 +467,8 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
   const [prizeName, setPrizeName] = useState('Rice Cooker Digital');
   const [drawingPrize, setDrawingPrize] = useState(false);
   const [confirmDeletePrizeId, setConfirmDeletePrizeId] = useState<string | null>(null);
+  const [editingPrizeId, setEditingPrizeId] = useState<string | null>(null);
+  const [editingPrizeName, setEditingPrizeName] = useState('');
 
   // Tab Pengaturan Rekening, QRIS & Pengumuman (app_settings/public)
   const [setBankNama, setSetBankNama] = useState(appSettings.bank_nama);
@@ -3563,6 +3568,33 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
     }
   };
 
+  const handleSaveDoorPrizeName = async (id: string) => {
+    if (!isAdmin) return;
+    const newName = editingPrizeName.trim().slice(0, 100);
+    if (newName.length < 2) {
+      setStatusMessage('Nama hadiah minimal 2 karakter.');
+      return;
+    }
+    const draw = doorPrizeDraws.find((item) => item.id === id);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'door_prize_draws', id), {
+        hadiah: newName,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(
+        doc(collection(db, 'audit_logs')),
+        buildAuditLogPayload('EDIT_DOOR_PRIZE', draw?.member_nama || id,
+          `Nama hadiah diubah: ${draw?.hadiah || ''} -> ${newName}`)
+      );
+      await batch.commit();
+      setEditingPrizeId(null);
+      setStatusMessage('Nama hadiah Door Prize berhasil diperbarui.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `door_prize_draws/${id}`);
+    }
+  };
+
   const handleQrisFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -3720,25 +3752,6 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
           icon: ClipboardCheck,
           badge: pendingDeposits.length,
         },
-        {
-          id: 'katalog',
-          label: 'Katalog & Brosur',
-          group: 'operasional',
-          icon: BookOpen,
-        },
-        {
-          id: 'korwil',
-          label: 'Komisi & Riwayat Reseller',
-          group: 'keuangan',
-          icon: Coins,
-          badge: pendingSettlementsCount,
-        },
-        {
-          id: 'bantuan',
-          label: 'Bantuan Pusat',
-          group: 'pusat',
-          icon: LifeBuoy,
-        },
       ]
     : [
         { id: 'agen', label: 'Transaksi & Validasi', group: 'operasional', icon: ClipboardCheck, badge: pendingDeposits.length },
@@ -3768,10 +3781,14 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
       ];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+    <div className={`mx-auto max-w-7xl border-t-4 px-4 py-6 sm:px-6 lg:px-8 ${
+      isAdmin ? 'border-[#5B3A85]' : isAgen ? 'border-[#087E72]' : 'border-[#C8A053]'
+    }`}>
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         {/* Desktop Sidebar Navigation */}
-        <aside className="hidden lg:block w-60 shrink-0 rounded-xl border border-stone-200 bg-white p-3">
+        <aside className={`hidden lg:block w-60 shrink-0 rounded-xl border p-3 ${
+          isAdmin ? 'border-[#D8CCE8] bg-[#FBF9FD]' : 'border-[#C9E8E2] bg-[#F5FBF9]'
+        }`}>
           <div className="border-b border-stone-100 px-3 pb-3 mb-3">
             <p className="text-[11px] font-semibold text-[#0C3328]">
               {isAdmin
@@ -3805,7 +3822,9 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                           onClick={() => setActiveTab(t.id)}
                           className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition cursor-pointer ${
                             isActive
-                              ? 'bg-[#0C3328] text-[#E8CA82] font-semibold'
+                            ? isAdmin
+                              ? 'bg-[#4C2D70] text-white font-semibold'
+                              : 'bg-[#087E72] text-white font-semibold'
                               : 'text-stone-700 hover:bg-stone-100/80 hover:text-stone-900'
                           }`}
                         >
@@ -3868,7 +3887,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                     <span>Daftar Agen</span>
                   </button>
                 </>
-              ) : (
+              ) : isAgen ? null : (
                 <button
                   type="button"
                   onClick={() => openOfflineRegistration()}
@@ -3904,7 +3923,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   onClick={() => setActiveTab(t.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
-                      ? 'bg-[#0C3328] text-[#E8CA82]'
+                      ? isAdmin ? 'bg-[#4C2D70] text-white' : 'bg-[#087E72] text-white'
                       : 'border border-stone-200 bg-white text-stone-700'
                   }`}
                 >
@@ -4017,7 +4036,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
           {/* Sub-Tab Navigasi Transaksi */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
             <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-stone-50 p-1">
-              <button
+              {!isAgen && <button
                 type="button"
                 onClick={() => setTxSubTab('input')}
                 className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
@@ -4027,8 +4046,8 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                 }`}
               >
                 Validasi &amp; Input ({pendingDeposits.length} Pending)
-              </button>
-              <button
+              </button>}
+              {!isAgen && <button
                 type="button"
                 onClick={() => setTxSubTab('harian')}
                 className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
@@ -4038,7 +4057,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                 }`}
               >
                 Kas Harian &amp; Jemput Bola ({checklistItems.length})
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => setTxSubTab('riwayat')}
@@ -4055,10 +4074,10 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
             </div>
           </div>
 
-          {txSubTab === 'input' && (
+          {!isAgen && txSubTab === 'input' && (
           <div className="grid gap-5 lg:grid-cols-12">
             {/* Input Setoran Tunai atau Penarikan */}
-            <form
+            {!isAdmin && <form
               ref={cashFormRef}
               onSubmit={handleRecordCashTransaction}
               className="min-w-0 space-y-4 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 lg:col-span-5"
@@ -4198,10 +4217,10 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   </button>
                 </>
               )}
-            </form>
+            </form>}
 
             {/* Antrean Verifikasi Setoran & Penarikan Pending */}
-            <div className="min-w-0 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 lg:col-span-7">
+            <div className={`min-w-0 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 ${isAdmin ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <ClipboardCheck className="h-5 w-5 text-emerald-900" />
@@ -4299,7 +4318,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
           </div>
           )}
 
-          {txSubTab === 'harian' && (
+          {!isAgen && txSubTab === 'harian' && (
           <div className="space-y-5">
           {/* Daily Closing Sheet / Rekap Kas Harian Agen */}
           <div className="rounded-xl border border-stone-200 bg-white p-5">
@@ -4965,7 +4984,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {!isAdmin && <button
+              {!isAdmin && !isAgen && <button
                 type="button"
                 onClick={() => openOfflineRegistration()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#381E5A] px-3.5 py-2 text-xs font-semibold text-[#E8CA82] hover:bg-[#492975] cursor-pointer"
@@ -5035,19 +5054,6 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                   }`}
                 >
                   Pengawasan Macet (Early Warning)
-                </button>
-              )}
-              {isAgen && (
-                <button
-                  type="button"
-                  onClick={() => setKontrakSubTab('pengiriman')}
-                  className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                    kontrakSubTab === 'pengiriman'
-                      ? 'bg-emerald-900 text-white shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  Pengiriman &amp; Serah Terima QR ({executiveKpi.lunasCount} Siap)
                 </button>
               )}
             </div>
@@ -5120,7 +5126,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                 <p className="mt-1 text-xs text-stone-500">
                   Bagikan link referral Anda di tab Komisi &amp; Riwayat Reseller atau daftarkan member baru secara langsung.
                 </p>
-                {!isAdmin && <button
+                {!isAdmin && !isAgen && <button
                   type="button"
                   onClick={() => openOfflineRegistration()}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0C3328] px-4 py-2 text-xs font-bold text-[#E8CA82] cursor-pointer"
@@ -5219,7 +5225,7 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                                 <Eye className="h-3 w-3" />
                                 <span>Detail &amp; Riwayat</span>
                               </button>
-                              {primarySub && (
+                              {primarySub && !isAgen && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -5422,21 +5428,27 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                                 {s.status}
                               </span>
                             )}
-                            <select
-                              value={currentStage}
-                              disabled={!isAdmin && s.status === 'diambil'}
-                              onChange={(e) =>
-                                handleUpdateDeliveryStage(s, e.target.value as DeliveryStage)
-                              }
-                              aria-label={`Status pengiriman ${s.member_nama}`}
-                              className="rounded-md border border-[#E4DCCB] bg-[#FAF7F2] px-2 py-1 text-[11px] font-semibold text-[#0C3328] disabled:opacity-60"
-                            >
-                              {DELIVERY_STAGE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
+                            {isAgen ? (
+                              <span className="rounded-md bg-stone-100 px-2 py-1 text-[11px] font-semibold text-stone-600">
+                                {DELIVERY_STAGE_OPTIONS.find((opt) => opt.value === currentStage)?.label || currentStage}
+                              </span>
+                            ) : (
+                              <select
+                                value={currentStage}
+                                disabled={!isAdmin && s.status === 'diambil'}
+                                onChange={(e) =>
+                                  handleUpdateDeliveryStage(s, e.target.value as DeliveryStage)
+                                }
+                                aria-label={`Status pengiriman ${s.member_nama}`}
+                                className="rounded-md border border-[#E4DCCB] bg-[#FAF7F2] px-2 py-1 text-[11px] font-semibold text-[#0C3328] disabled:opacity-60"
+                              >
+                                {DELIVERY_STAGE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         </td>
                         <td className="py-3 text-right whitespace-nowrap">
@@ -8134,7 +8146,19 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                         <td className="py-2.5 pr-3 font-mono-nums text-stone-600 whitespace-nowrap">
                           {dp.tanggal_undi}
                         </td>
-                        <td className="py-2.5 pr-3 font-bold text-[#381E5A]">{dp.hadiah}</td>
+                        <td className="py-2.5 pr-3 font-bold text-[#381E5A]">
+                          {editingPrizeId === dp.id ? (
+                            <div className="flex min-w-48 items-center gap-1.5">
+                              <input autoFocus maxLength={100} value={editingPrizeName}
+                                onChange={(event) => setEditingPrizeName(event.target.value)}
+                                className="w-full rounded border border-stone-300 px-2 py-1 text-xs font-normal text-stone-900" />
+                              <button type="button" onClick={() => void handleSaveDoorPrizeName(dp.id)}
+                                className="rounded bg-emerald-800 px-2 py-1 text-[10px] font-bold text-white">Simpan</button>
+                              <button type="button" onClick={() => setEditingPrizeId(null)}
+                                className="text-[10px] text-stone-500">Batal</button>
+                            </div>
+                          ) : dp.hadiah}
+                        </td>
                         <td className="py-2.5 pr-3">
                           <p className="font-bold text-stone-900">{dp.member_nama}</p>
                           <p className="font-mono-nums text-[11px] font-semibold text-[#0C3328]">
@@ -8162,13 +8186,24 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
                                 </button>
                               </span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeletePrizeId(dp.id)}
-                                className="p-1 text-stone-400 hover:text-rose-700 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <span className="inline-flex items-center gap-2">
+                                <button type="button"
+                                  onClick={() => {
+                                    setEditingPrizeId(dp.id);
+                                    setEditingPrizeName(dp.hadiah);
+                                  }}
+                                  className="p-1 text-stone-400 hover:text-emerald-800 cursor-pointer"
+                                  aria-label="Edit nama hadiah">
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeletePrizeId(dp.id)}
+                                  className="p-1 text-stone-400 hover:text-rose-700 cursor-pointer"
+                                  aria-label="Hapus hadiah Door Prize">
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </span>
                             )}
                           </td>
                         )}
@@ -8429,7 +8464,6 @@ export const AgentKorwilAdminDashboard: React.FC<AgentKorwilAdminDashboardProps>
         <ResellerCatalogToolsTab
           packages={packages}
           agentCode={referralAgentCode || userProfile.kode_agen || 'AGT-RESMI'}
-          onRegisterMemberWithPackage={(pkgId) => openOfflineRegistration(pkgId)}
           onPreviewImage={(src) => setPreviewProof(src)}
         />
       )}

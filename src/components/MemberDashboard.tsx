@@ -150,20 +150,14 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
   const [showNewContractForm, setShowNewContractForm] = useState<boolean>(!!lockedSimulation);
 
   // Registration Form State
-  const [pkgId, setPkgId] = useState<string>(
-    lockedSimulation?.packageItem.id || packages[0]?.id || 'pkg_bunda_reguler'
-  );
+  const [cartPackageIds, setCartPackageIds] = useState<string[]>([
+    lockedSimulation?.packageItem.id || packages[0]?.id || 'pkg_bunda_reguler',
+  ]);
   const [agentId, setAgentId] = useState<string>(
     lockedSimulation?.selectedAgentId || referralAgent?.id || agents[0]?.id || 'agt_tsm_01'
   );
   const [wilayah, setWilayah] = useState<WilayahPriangan>(
     referralAgent?.wilayah || userProfile?.wilayah || 'Tasikmalaya'
-  );
-  const [durasiMinggu, setDurasiMinggu] = useState<number>(
-    lockedSimulation?.durasiMinggu || 45
-  );
-  const [frekuensi, setFrekuensi] = useState<'harian' | 'mingguan'>(
-    lockedSimulation?.frekuensi || 'mingguan'
   );
   const [newGrupArisan, setNewGrupArisan] = useState<string>('');
   const [submittingContract, setSubmittingContract] = useState(false);
@@ -228,17 +222,10 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     return activeDeposits.filter((d) => d.status_verifikasi !== 'verified');
   }, [activeDeposits]);
 
-  const selectedPkgForNew = useMemo(() => {
-    if (lockedSimulation && !showNewContractForm) return lockedSimulation.packageItem;
-    return packages.find((p) => p.id === pkgId) || packages[0];
-  }, [packages, pkgId, lockedSimulation, showNewContractForm]);
-  const isMoneyPackage = selectedPkgForNew?.kategori === 'uang';
-  const moneyFrequency: 'harian' | 'mingguan' =
-    selectedPkgForNew?.sub_kategori?.toLowerCase().includes('mingguan') ? 'mingguan' : 'harian';
-  const effectiveFrequency = isMoneyPackage ? moneyFrequency : frekuensi;
-  const effectiveDurationWeeks = isMoneyPackage
-    ? Math.ceil((selectedPkgForNew?.durasi_hari || 325) / 7)
-    : durasiMinggu;
+  const selectedPackageItems = useMemo(
+    () => packages.filter((item) => cartPackageIds.includes(item.id)),
+    [packages, cartPackageIds]
+  );
   const packageOptionGroups = useMemo(
     () => [
       { label: 'Paket Barang · Bunda', items: packages.filter((p) => p.kategori === 'bunda') },
@@ -358,114 +345,107 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
       onNeedLogin();
       return;
     }
-    if (!selectedPkgForNew || !selectedAgentForNew) return;
+    if (selectedPackageItems.length === 0 || selectedPackageItems.length > 10 || !selectedAgentForNew) {
+      setFeedbackMsg('Pilih 1 sampai 10 paket di katalog terlebih dahulu.');
+      return;
+    }
     setSubmittingContract(true);
     setFeedbackMsg('');
     try {
-      const targetNominal = selectedPkgForNew.harga_total;
-      const setoranNom = isMoneyPackage
-        ? effectiveFrequency === 'harian'
-          ? selectedPkgForNew.setoran_harian
-          : selectedPkgForNew.setoran_mingguan
-        : effectiveFrequency === 'harian'
-          ? Math.ceil(targetNominal / (durasiMinggu * 7) / 100) * 100
-          : Math.ceil(targetNominal / durasiMinggu / 500) * 500;
-      const qrToken = `SGT-${selectedAgentForNew.wilayah.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
-
       const cleanGrup = newGrupArisan.trim().slice(0, 80);
       const effectiveRefCode = (
         referralAgent?.kode_agen ||
         selectedAgentForNew.kode_agen ||
         ''
       ).slice(0, 32);
-
-      const payload = {
-        member_id: userProfile.uid,
-        member_nama: userProfile.nama,
-        agen_id: selectedAgentForNew.id,
-        agen_kode: selectedAgentForNew.kode_agen,
-        agen_nama: selectedAgentForNew.nama,
-        wilayah: selectedAgentForNew.wilayah || wilayah,
-        package_id: selectedPkgForNew.id,
-        package_nama: selectedPkgForNew.nama_paket,
-        kategori: selectedPkgForNew.kategori,
-        target_nominal: targetNominal,
-        total_terkumpul: 0,
-        setoran_nominal: setoranNom,
-        frekuensi: effectiveFrequency,
-        durasi_minggu: effectiveDurationWeeks,
-        status: 'aktif',
-        status_pengiriman: 'menunggu_lunas' as DeliveryStage,
-        ...(cleanGrup ? { grup_arisan: cleanGrup } : {}),
-        ...(effectiveRefCode ? { kode_referral_agen: effectiveRefCode } : {}),
-        qr_code_token: qrToken,
-        jadwal_ambil: selectedPkgForNew.jadwal_ambil,
-        daftar_isi: selectedPkgForNew.daftar_isi.slice(0, 25),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      const docRef = await addDoc(collection(db, 'subscriptions'), payload);
-
       const contractWilayah = selectedAgentForNew.wilayah || wilayah;
-      const contractNotifs = [
-        {
-          recipient_type: 'user',
-          recipient_uid: userProfile.uid,
+      const createdContracts: string[] = [];
+      const contractNotifs: Record<string, unknown>[] = [];
+      for (const packageItem of selectedPackageItems) {
+        const isMoney = packageItem.kategori === 'uang';
+        const frequency: 'harian' | 'mingguan' = isMoney
+          ? packageItem.sub_kategori?.toLowerCase().includes('mingguan') ? 'mingguan' : 'harian'
+          : 'mingguan';
+        const durationWeeks = isMoney ? Math.ceil(packageItem.durasi_hari / 7) : 45;
+        const setoranNominal = isMoney
+          ? frequency === 'harian' ? packageItem.setoran_harian : packageItem.setoran_mingguan
+          : Math.ceil(packageItem.harga_total / durationWeeks / 500) * 500;
+        const qrToken = `SGT-${contractWilayah.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+        const docRef = await addDoc(collection(db, 'subscriptions'), {
+          member_id: userProfile.uid,
+          member_nama: userProfile.nama,
+          agen_id: selectedAgentForNew.id,
+          agen_kode: selectedAgentForNew.kode_agen,
+          agen_nama: selectedAgentForNew.nama,
+          wilayah: contractWilayah,
+          package_id: packageItem.id,
+          package_nama: packageItem.nama_paket,
+          kategori: packageItem.kategori,
+          target_nominal: packageItem.harga_total,
+          total_terkumpul: 0,
+          setoran_nominal: setoranNominal,
+          frekuensi: frequency,
+          durasi_minggu: durationWeeks,
+          status: 'aktif',
+          status_pengiriman: 'menunggu_lunas' as DeliveryStage,
+          ...(cleanGrup ? { grup_arisan: cleanGrup } : {}),
+          ...(effectiveRefCode ? { kode_referral_agen: effectiveRefCode } : {}),
+          qr_code_token: qrToken,
+          jadwal_ambil: packageItem.jadwal_ambil,
+          daftar_isi: packageItem.daftar_isi.slice(0, 25),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        createdContracts.push(docRef.id);
+        const notificationBase = {
           wilayah: contractWilayah,
           kategori: 'kontrak',
-          judul: 'Kontrak Tabungan Baru Aktif',
-          pesan: `Kontrak ${selectedPkgForNew.nama_paket} (Target ${formatRupiah(targetNominal)}) bersama ${selectedAgentForNew.nama} berhasil didaftarkan.`,
-          tautan_view: 'member',
           sender_uid: userProfile.uid,
           sender_nama: userProfile.nama,
           is_read: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        },
-        {
-          recipient_type: 'agen',
-          recipient_uid:
-            selectedAgentForNew.id.startsWith('agt_') && selectedAgentForNew.kode_agen
-              ? selectedAgentForNew.kode_agen
-              : selectedAgentForNew.id,
-          wilayah: contractWilayah,
-          kategori: 'kontrak',
-          judul: `Member Baru: ${userProfile.nama}`,
-          pesan: `${userProfile.nama} membeli paket ${selectedPkgForNew.nama_paket} (${formatRupiah(setoranNom)}/${effectiveFrequency}) di bawah binaan Anda.`,
-          tautan_view: 'operasional',
-          tautan_tab: 'agen',
-          sender_uid: userProfile.uid,
-          sender_nama: userProfile.nama,
-          is_read: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        {
-          recipient_type: 'admin',
-          recipient_uid: 'staff_admin',
-          wilayah: contractWilayah,
-          kategori: 'kontrak',
-          judul: `Kontrak Baru: ${userProfile.nama}`,
-          pesan: `${userProfile.nama} mendaftar paket ${selectedPkgForNew.nama_paket} (${contractWilayah}) melalui agen ${selectedAgentForNew.nama}.`,
-          tautan_view: 'operasional',
-          tautan_tab: 'kontrak',
-          sender_uid: userProfile.uid,
-          sender_nama: userProfile.nama,
-          is_read: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      ];
+        };
+        contractNotifs.push(
+          {
+            ...notificationBase,
+            recipient_type: 'user',
+            recipient_uid: userProfile.uid,
+            judul: 'Paket Berhasil Dibeli',
+            pesan: `${packageItem.nama_paket} berhasil dibeli dengan setoran ${formatRupiah(setoranNominal)}/${frequency}.`,
+            tautan_view: 'member',
+          },
+          {
+            ...notificationBase,
+            recipient_type: 'agen',
+            recipient_uid: selectedAgentForNew.id.startsWith('agt_') && selectedAgentForNew.kode_agen
+              ? selectedAgentForNew.kode_agen : selectedAgentForNew.id,
+            judul: `Member Baru: ${userProfile.nama}`,
+            pesan: `${userProfile.nama} membeli ${packageItem.nama_paket} (${formatRupiah(setoranNominal)}/${frequency}) di bawah binaan Anda.`,
+            tautan_view: 'operasional',
+            tautan_tab: 'agen',
+          },
+          {
+            ...notificationBase,
+            recipient_type: 'admin',
+            recipient_uid: 'staff_admin',
+            judul: `Paket Baru: ${userProfile.nama}`,
+            pesan: `${userProfile.nama} membeli ${packageItem.nama_paket} melalui Agen ${selectedAgentForNew.nama}.`,
+            tautan_view: 'operasional',
+            tautan_tab: 'kontrak',
+          },
+        );
+      }
       await Promise.allSettled(
         contractNotifs.map((n) => addDoc(collection(db, 'notifications'), n))
       );
 
-      setSelectedSubId(docRef.id);
+      setSelectedSubId(createdContracts[0]);
+      setCartPackageIds([]);
       setNewGrupArisan('');
       setShowNewContractForm(false);
       onClearLockedSimulation();
-      setFeedbackMsg('Kontrak tabungan berhasil dibuat dan terdaftar di agen pilihan Anda.');
+      setFeedbackMsg(`${createdContracts.length} paket berhasil dibeli dan terdaftar di agen pilihan Anda.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'subscriptions');
     } finally {
@@ -943,7 +923,12 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setShowNewContractForm((v) => !v)}
+            onClick={() => setShowNewContractForm((v) => {
+              if (!v && cartPackageIds.length === 0 && packages[0]) {
+                setCartPackageIds([packages[0].id]);
+              }
+              return !v;
+            })}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C3328] px-3.5 py-2 text-xs font-semibold text-[#E8CA82] transition hover:bg-[#144738] cursor-pointer"
           >
             <Plus className="h-4 w-4 shrink-0" />
@@ -984,39 +969,50 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
             )}
           </div>
 
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="block text-xs font-semibold text-stone-700">Paket Pilihan</label>
-              <select
-                value={lockedSimulation ? lockedSimulation.packageItem.id : pkgId}
-                onChange={(e) => {
-                  if (lockedSimulation) onClearLockedSimulation();
-                  setPkgId(e.target.value);
-                }}
-                className="mt-1.5 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-[#381E5A] focus:outline-none"
-              >
-                {packageOptionGroups.map((group) =>
-                  group.items.length > 0 ? (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.items.map((p) => {
-                        const installment =
-                          p.kategori === 'uang'
-                            ? p.sub_kategori?.toLowerCase().includes('mingguan')
-                              ? `${formatRupiah(p.setoran_mingguan)}/minggu`
-                              : `${formatRupiah(p.setoran_harian)}/hari`
-                            : `${formatRupiah(p.setoran_harian)}/hari`;
+          <div className="mt-6 space-y-4">
+            <fieldset>
+              <legend className="text-xs font-semibold text-stone-700">
+                Pilih Paket (maksimal 10) · Terpilih {selectedPackageItems.length}
+              </legend>
+              <div className="mt-2 max-h-[26rem] space-y-3 overflow-y-auto rounded-xl border border-stone-200 p-3">
+                {packageOptionGroups.map((group) => group.items.length > 0 && (
+                  <fieldset key={group.label}>
+                    <legend className="mb-1 text-xs font-bold text-[#381E5A]">{group.label}</legend>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {group.items.map((item) => {
+                        const checked = cartPackageIds.includes(item.id);
+                        const weekly = item.kategori === 'uang' && item.sub_kategori?.toLowerCase().includes('mingguan');
+                        const installment = item.kategori === 'uang'
+                          ? weekly ? `${formatRupiah(item.setoran_mingguan)}/minggu` : `${formatRupiah(item.setoran_harian)}/hari`
+                          : `${formatRupiah(Math.ceil(item.harga_total / 45 / 500) * 500)}/minggu`;
                         return (
-                          <option key={p.id} value={p.id}>
-                            {p.nama_paket} · Setor {installment} · Target {formatRupiah(p.harga_total)}
-                          </option>
+                          <label key={item.id} className={`flex cursor-pointer gap-2 rounded-lg border p-2.5 text-xs ${checked ? 'border-emerald-700 bg-emerald-50' : 'border-stone-200 bg-white'}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                if (lockedSimulation) onClearLockedSimulation();
+                                setCartPackageIds((current) => checked
+                                  ? current.filter((id) => id !== item.id)
+                                  : current.length < 10 ? [...current, item.id] : current);
+                              }}
+                              className="mt-0.5 accent-emerald-800"
+                            />
+                            <span>
+                              <strong className="block">{item.nama_paket}</strong>
+                              <span className="text-stone-600">Setor {installment} · Target {formatRupiah(item.harga_total)}</span>
+                            </span>
+                          </label>
                         );
                       })}
-                    </optgroup>
-                  ) : null
-                )}
-              </select>
-            </div>
+                    </div>
+                  </fieldset>
+                ))}
+              </div>
+            </fieldset>
+          </div>
 
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-stone-700">
                 Agen Penyetor Priangan Timur
@@ -1053,31 +1049,6 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-stone-700">
-                Jadwal &amp; Durasi (Minggu)
-              </label>
-              <div className="mt-1.5 flex gap-2">
-                <select
-                  value={effectiveFrequency}
-                  disabled={isMoneyPackage}
-                  onChange={(e) => setFrekuensi(e.target.value as 'harian' | 'mingguan')}
-                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-900 disabled:bg-stone-100"
-                >
-                  <option value="mingguan">Mingguan</option>
-                  <option value="harian">Harian</option>
-                </select>
-                <input
-                  type="number"
-                  min={12}
-                  max={52}
-                  value={effectiveDurationWeeks}
-                  disabled={isMoneyPackage}
-                  onChange={(e) => setDurasiMinggu(Number(e.target.value))}
-                  className="w-1/2 rounded-lg border border-stone-300 bg-white px-2.5 py-2 font-mono-nums text-sm text-stone-900 disabled:bg-stone-100"
-                />
-              </div>
-            </div>
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1106,20 +1077,10 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#EFE8D8] pt-4">
             <div className="text-xs text-stone-600">
-              Target Paket:{' '}
+              {selectedPackageItems.length} paket · Total target:{' '}
               <strong className="font-mono-nums text-[#381E5A]">
-                {formatRupiah(selectedPkgForNew?.harga_total || 0)}
+                {formatRupiah(selectedPackageItems.reduce((sum, item) => sum + item.harga_total, 0))}
               </strong>{' '}
-              · Pengambilan: <strong>{selectedPkgForNew?.jadwal_ambil}</strong>
-              {selectedPkgForNew && selectedPkgForNew.bonus_thr > 0 && (
-                <>
-                  {' '}
-                  · Bonus THR:{' '}
-                  <strong className="text-[#0C3328]">
-                    {formatRupiah(selectedPkgForNew.bonus_thr)}
-                  </strong>
-                </>
-              )}
             </div>
             <button
               type="submit"

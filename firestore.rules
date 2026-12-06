@@ -602,7 +602,8 @@ service cloud.firestore {
         isValidDoorPrizeDraw(incoming()) &&
         incoming().subscription_id == existing().subscription_id &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['hadiah', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(drawId);
     }
 
